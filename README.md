@@ -20,6 +20,7 @@ Provides userland configuration, ALSA UCM2 audio profiles, udev rules, performan
   * `marble-hardware-tuning`: Initial boot-time sysfs knobs (interconnect, GPU devfreq).
   * `marble-panel-on`: Framebuffer refresh cycling for direct boots without initramfs.
 * **Drop-in configurations**:
+  * `sleep.conf.d/30-marble.conf` selects suspend-to-idle (s2idle) for desktop suspend and `systemctl suspend` using the kernel's `freeze` state.
   * `hexagonrpcd-sdsp.service.d/60-marble-registry.conf`: Redirects sensor registry path to `/usr/share/qcom`.
   * `iio-sensor-proxy.service.d/60-marble-sensors.conf`: Binds sensor proxy to SSC sensor devices.
 * **System Environment**:

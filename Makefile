@@ -69,6 +69,7 @@ ifeq ($(WITH_IMS),1)
 endif
 
 	# systemd drop-ins
+	install -D -m 644 systemd/sleep.conf.d/30-marble.conf $(DESTDIR)$(PREFIX)/lib/systemd/sleep.conf.d/30-marble.conf
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/hexagonrpcd-sdsp.service.d
 	install -m 644 systemd/drop-ins/hexagonrpcd-sdsp.service.d/60-marble-registry.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/hexagonrpcd-sdsp.service.d/
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/iio-sensor-proxy.service.d
