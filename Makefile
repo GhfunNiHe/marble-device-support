@@ -87,7 +87,6 @@ install-debian: install
 	# This watcher restarts Debian's hexagonrpcd wrapper by name.
 	install -m 644 systemd/marble-sensors-watch.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-modem-recover.service systemd/marble-modem-recover.timer $(DESTDIR)$(PREFIX)/lib/systemd/system/
-	install -m 644 udev/82-libssc-marble-sensors.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/qbootctl.service.d
 	install -m 644 systemd/drop-ins/qbootctl.service.d/wait-for-partitions.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/qbootctl.service.d/
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/qcom-modem-setup.service.d

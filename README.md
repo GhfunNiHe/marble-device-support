@@ -118,6 +118,10 @@ sudo make WITH_IMS=1 PREFIX=/usr install-debian
 `DESTDIR` is supported for staging. `install-debian` includes the base install,
 selects `hexagonrpcd.service`, installs the recovery units, and masks the
 competing `bootmac-bluetooth.service`. It does not start any services.
+On Debian, the sensor daemon starts when the SDSP FastRPC node is available.
+It serves the compiled sensor registry from firmware-xiaomi-marble. The raw
+JSON inputs are hidden from the daemon so the DSP can use that registry directly.
+
 Its WLAN blacklist requires `marble-mac-restore.service` to be enabled and a
 kernel that reads the persist-derived `wlan_mac.bin`; keep these together.
 `ct-data` stays disconnected until explicitly activated and is installed with
