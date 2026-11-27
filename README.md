@@ -21,6 +21,7 @@ Provides userland configuration, ALSA UCM2 audio profiles, udev rules, performan
   * `marble-panel-on`: Framebuffer refresh cycling for direct boots without initramfs.
 * **Drop-in configurations**:
   * `sleep.conf.d/30-marble.conf` selects suspend-to-idle (s2idle) for desktop suspend and `systemctl suspend` using the kernel's `freeze` state.
+  * On Debian, ModemManager uses quick suspend/resume to keep the integrated modem visible and refresh its network state after wake.
   * `hexagonrpcd-sdsp.service.d/60-marble-registry.conf`: Redirects sensor registry path to `/usr/share/qcom`.
   * `iio-sensor-proxy.service.d/60-marble-sensors.conf`: Binds sensor proxy to SSC sensor devices.
 * **System Environment**:
