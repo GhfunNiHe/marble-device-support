@@ -100,8 +100,6 @@ install-debian: install
 	install -m 644 systemd/marble-sensors-watch.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-modem-recover.service systemd/marble-modem-recover.timer $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -D -m 644 systemd/debian/ModemManager.service.d/60-marble-suspend.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/ModemManager.service.d/60-marble-suspend.conf
-	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/qbootctl.service.d
-	install -m 644 systemd/drop-ins/qbootctl.service.d/wait-for-partitions.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/qbootctl.service.d/
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/qcom-modem-setup.service.d
 	install -m 644 systemd/drop-ins/qcom-modem-setup.service.d/10-marble-sim-wait.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/qcom-modem-setup.service.d/
 	# NetworkManager requires keyfiles to be private, even with no credentials.
