@@ -1,8 +1,10 @@
 # Load the compatibility devices once the physical sensors have registered.
-ACTION=="add", SUBSYSTEM=="video4linux", KERNEL=="v4l-subdev*", ATTR{name}=="imx355 *|s5k3p9 *|gc02m1 *", RUN{builtin}+="kmod load v4l2loopback"
+ACTION=="add", SUBSYSTEM=="video4linux", KERNEL=="v4l-subdev*", ATTR{name}=="imx355 *|s5k3p9 *|gc02m1 *|ov64b40 *", RUN{builtin}+="kmod load v4l2loopback"
+# The optional main sensor can finish probing after the loopback nodes exist.
+ACTION=="add", SUBSYSTEM=="video4linux", KERNEL=="v4l-subdev*", ATTR{name}=="ov64b40 *", TAG+="systemd", ENV{SYSTEMD_WANTS}+="marble-camera@video43.service"
 
 SUBSYSTEM!="video4linux", GOTO="marble_camera_end"
-ATTR{name}!="Marble Rear Ultrawide|Marble Front|Marble Rear Macro", GOTO="marble_camera_end"
+ATTR{name}!="Marble Rear Ultrawide|Marble Front|Marble Rear Macro|Marble Rear Main", GOTO="marble_camera_end"
 TAG+="systemd", ENV{SYSTEMD_WANTS}+="marble-camera@%k.service"
 # PipeWire probes on first access. Grant desktop access once the bridge's
 # first write has switched this exclusive-caps device to capture mode.

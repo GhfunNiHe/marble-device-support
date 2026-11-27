@@ -34,17 +34,19 @@
 #define ROW_SIZE (OUTPUT_WIDTH * 2)
 #define FRAME_SIZE (ROW_SIZE * OUTPUT_HEIGHT)
 
-static const struct {
+static const struct camera_model {
 	const char *label;
 	const char *id;
+	const char *rotation;
 } cameras[] = {
-	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a" },
-	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10" },
-	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37" },
+	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a", "90l" },
+	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10", "90l" },
+	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37", "90l" },
+	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10", "90r" },
 };
 
 struct camera {
-	const char *id;
+	const struct camera_model *model;
 	int fd;
 	GstElement *pipeline;
 	GstBus *bus;
@@ -104,9 +106,9 @@ static bool setup_output(struct camera *cam)
 	if (!strcmp((const char *)cap.driver, "v4l2 loopback")) {
 		for (size_t i = 0; i < G_N_ELEMENTS(cameras); i++)
 			if (!strcmp((const char *)cap.card, cameras[i].label))
-				cam->id = cameras[i].id;
+				cam->model = &cameras[i];
 	}
-	if (!cam->id) {
+	if (!cam->model) {
 		fprintf(stderr, "Unrecognized camera output '%s' (%s)\n", cap.card, cap.driver);
 		return false;
 	}
@@ -205,20 +207,21 @@ static bool start_camera(struct camera *cam)
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GstElement) source = NULL, sink = NULL;
 
-	/* All three marble cameras deliver sideways frames when held upright. */
-	cam->pipeline = gst_parse_launch(
+	/* Publish portrait pixels for clients that do not read sensor rotation. */
+	g_autofree char *description = g_strdup_printf(
 		"libcamerasrc name=sensor ! video/x-raw,width=" G_STRINGIFY(CAPTURE_WIDTH)
-		",height=" G_STRINGIFY(CAPTURE_HEIGHT) " ! videoflip video-direction=90l ! "
+		",height=" G_STRINGIFY(CAPTURE_HEIGHT) " ! videoflip video-direction=%s ! "
 		"videoconvert ! video/x-raw,format=YUY2,colorimetry=bt601 ! "
 		"appsink name=out emit-signals=true sync=false max-buffers=1 drop=true",
-		&error);
+		cam->model->rotation);
+	cam->pipeline = gst_parse_launch(description, &error);
 	if (error || !cam->pipeline) {
 		fprintf(stderr, "Create camera pipeline: %s\n", error ? error->message : "failed");
 		return false;
 	}
 	source = gst_bin_get_by_name(GST_BIN(cam->pipeline), "sensor");
 	sink = gst_bin_get_by_name(GST_BIN(cam->pipeline), "out");
-	g_object_set(source, "camera-name", cam->id, NULL);
+	g_object_set(source, "camera-name", cam->model->id, NULL);
 	g_signal_connect(sink, "new-sample", G_CALLBACK(new_sample), cam);
 	cam->bus = gst_element_get_bus(cam->pipeline);
 	atomic_store(&cam->received_frame, false);
@@ -237,9 +240,9 @@ static bool bus_failed(struct camera *cam)
 	if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR) {
 		g_autoptr(GError) error = NULL;
 		gst_message_parse_error(msg, &error, NULL);
-		fprintf(stderr, "%s: %s\n", cam->id, error->message);
+		fprintf(stderr, "%s: %s\n", cam->model->id, error->message);
 	} else {
-		fprintf(stderr, "%s: camera stream ended\n", cam->id);
+		fprintf(stderr, "%s: camera stream ended\n", cam->model->id);
 	}
 	return true;
 }
@@ -289,7 +292,7 @@ static int run(struct camera *cam, int signal_fd)
 				if (failed)
 					bus_failed(cam);
 			} else if (!atomic_exchange(&cam->received_frame, false)) {
-				fprintf(stderr, "%s: no complete frame in 10 seconds\n", cam->id);
+				fprintf(stderr, "%s: no complete frame in 10 seconds\n", cam->model->id);
 				failed = true;
 			} else {
 				backoff = 1;

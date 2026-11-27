@@ -74,6 +74,7 @@ endif
 	# systemd units
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system
 	install -m 644 systemd/marble-camera@.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
+	install -D -m 644 systemd/marble-camera@video43.service.d/10-sensor.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/marble-camera@video43.service.d/10-sensor.conf
 	install -m 644 systemd/marble-hardware-tuning.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-touchboost.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-panel-on.service $(DESTDIR)$(PREFIX)/lib/systemd/system/

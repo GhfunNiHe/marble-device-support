@@ -49,25 +49,33 @@ sudo make install PREFIX=/usr
 
 ### Cameras
 
-Select a camera by name in a V4L2 or PipeWire application. Each output provides
-480×640 portrait video in YUYV format with the phone held upright.
+Select a camera by name in a V4L2 or PipeWire application. The bridge outputs
+480×640 YUYV video for a phone held upright.
 
 | Camera | Sensor | V4L2 device |
 | --- | --- | --- |
 | Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` |
 | Marble Front | Samsung S5K3P9 | `/dev/video41` |
 | Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` |
+| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` |
 
-Install the matching marble kernel and v4l2loopback module, plus GStreamer's
-libcamera, base and good plugins. On Debian the runtime plugin packages are
-`gstreamer1.0-libcamera`, `gstreamer1.0-plugins-base` and
-`gstreamer1.0-plugins-good`. The services start automatically when udev
+The main camera requires a kernel that registers the OV64B40 sensor. On older
+kernels its reserved node stays output-only and desktop applications see the
+other three cameras. To align the portrait views, the bridge rotates the main
+sensor's image 90° clockwise and the other three sensors' images 90°
+counterclockwise.
+
+On Debian, `linux-xiaomi-marble` includes the v4l2loopback module and
+`marble-device-support` depends on the required GStreamer plugins.
+The services start automatically when udev
 discovers the cameras and release each sensor when capture ends. For direct
 libcamera access, close the application using the lens and run `qcam` or `cam`.
 
-The front and macro sensor port comes from LazyBonesLZY. The V4L2 bridge
-adapts bluseliu50's on-demand camera design from yzddmr6's Xiaomi Pad 8 Pro
-project. [Camera source credits and license](camera/COPYING)
+LazyBonesLZY ported the front and macro sensors, and dianqk contributed the
+OV64B40 driver and its board wiring. The V4L2 bridge adapts bluseliu50's
+on-demand camera design from yzddmr6's Xiaomi Pad 8 Pro project.
+[OV64B40 kernel patches](https://github.com/dianqk/nixos-android-devices/blob/17f4a785e2737d4635d2bf55369e519a635bde49/pkgs/linux-kernel/sm7475/marble/PATCHES.md#cameras)
+and [V4L2 bridge source credits and license](camera/COPYING).
 
 ### Cellular calls
 
