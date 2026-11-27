@@ -69,6 +69,37 @@ The front and macro sensor port comes from LazyBonesLZY. The V4L2 bridge
 adapts bluseliu50's on-demand camera design from yzddmr6's Xiaomi Pad 8 Pro
 project. [Camera source credits and license](camera/COPYING)
 
+### Cellular calls
+
+On Debian, install `plasma-dialer` for calls and `spacebar` for SMS. Handset
+calls use the front earpiece. Speakerphone uses the top-edge and bottom
+loudspeakers. Both routes use the built-in primary microphone.
+It requires the marble hostless voice driver and an LPASS TX driver that
+tracks DEC1 and DEC3 independently. If the first call works but the next
+is silent and the kernel logs `voice backend TX requires two channels`,
+update the TX driver.
+
+Connect the phone to the Internet once before making the first call.
+NetworkManager downloads the AudioReach profile for `ADSP.HT.5.7-01183-WAIPIO-1`,
+checks its SHA-256 and installs it in `/lib/firmware/qcom/marble-voice-active.bin`.
+The next call loads it immediately. If you upgraded while already online,
+or want to retry a failed download, run
+`sudo /usr/lib/NetworkManager/dispatcher.d/90-marble-voice-profile`.
+The profile includes the stock Android DSP calibration. Its upstream builder
+reproduces it from the published graph and calibration data.
+[Marble call audio profile and firmware compatibility](https://github.com/Halhadus/marble-call-audio/tree/8016413cda4f8acf340754ce3d09251fa37e12da)
+
+For the speakerphone button, install the Marble build of `callaudiod`
+(`0.1.99-1+marble3`). It switches between the two call profiles exposed by
+WirePlumber. The AW88263S driver must also restore the amplifier's playback
+configuration on wake so the bottom loudspeaker stays silent in handset mode.
+After restarting the desktop audio session, `alsaucm -c hw:0 list _verbs`
+should list `HiFi` and `Voice Call`. During a call,
+`amixer -c 0 cget name='Voice Call Switch'` should report `on` and return
+to `off` after hangup. With speakerphone off, listen at the front earpiece.
+With it on, listen at the loudspeaker openings. Ask the other party to
+confirm they hear the primary microphone.
+
 ### Wired audio requirements
 
 The UCM profile requires a matching kernel device tree and AudioReach topology:
@@ -93,8 +124,10 @@ Codec capabilities alone do not establish 24-bit / 192 kHz support end to end.
 Validated on the existing `7.2.8-sm8475-ged12055` kernel with the matching DTB
 and topology: stereo headphone listening, external microphone quiet/tap/speech
 recording, physical jack switching, and single-button `KEY_MEDIA` input events.
-Speaker output after unplugging was also confirmed by listening. The profile
-starts with conservative headphone and speaker gains.
+Speaker output after unplugging was also confirmed by listening. On kernels
+with a linked speaker volume, the desktop slider controls both amplifiers up
+to the kernel's Music gain limit. Older kernels use fixed speaker gains and
+software volume. Headphones retain their own gain setting.
 
 ### Optional 24-bit / 192 kHz headphones
 

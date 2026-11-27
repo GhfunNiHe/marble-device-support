@@ -1,0 +1,37 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+
+case ${2:-manual} in
+	manual|up|vpn-up) ;;
+	connectivity-change) [ "${CONNECTIVITY_STATE:-}" = full ] || exit 0 ;;
+	*) exit 0 ;;
+esac
+
+dir=/lib/firmware/qcom
+profile=$dir/marble-voice-active.bin
+for existing in "$profile" "$profile.zst" "$profile.xz"; do
+	if [ -e "$existing" ] || [ -L "$existing" ]; then
+		exit 0
+	fi
+done
+
+# The profile contains calibration captured from the stock Android audio stack.
+revision=8016413cda4f8acf340754ce3d09251fa37e12da
+url=https://raw.githubusercontent.com/Halhadus/marble-call-audio/$revision/firmware/qcom/marble-voice-active.bin
+digest=ff6c620f18e85bcc6012bddf59a2eb743dcebfa69c98622a0c6722ebb581bbc7
+
+mkdir -p "$dir"
+tmp=$(mktemp "$dir/.marble-voice-active.XXXXXX")
+trap 'rm -f "$tmp"' 0
+trap 'exit 1' HUP INT TERM
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+	--connect-timeout 5 --max-time 20 --retry 2 --retry-max-time 45 \
+	--output "$tmp" "$url"
+printf '%s  %s\n' "$digest" "$tmp" | sha256sum --check --status || {
+	echo "Downloaded marble voice profile failed its SHA-256 check." >&2
+	exit 1
+}
+chmod 0644 "$tmp"
+# A concurrent network event or manual installation may have supplied it.
+ln -T "$tmp" "$profile" || { [ -e "$profile" ] || [ -L "$profile" ]; }

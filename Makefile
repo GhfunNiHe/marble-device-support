@@ -54,7 +54,10 @@ install: all
 	install -d $(DESTDIR)$(PREFIX)/share/alsa/ucm2/conf.d/sm8450
 	install -m 644 alsa/ucm2/conf.d/sm8450/SM8475-Xiaomi-Marble.conf $(DESTDIR)$(PREFIX)/share/alsa/ucm2/conf.d/sm8450/
 	install -d $(DESTDIR)$(PREFIX)/share/alsa/ucm2/Qualcomm/sm8450/xiaomi-marble
-	install -m 644 alsa/ucm2/Qualcomm/sm8450/xiaomi-marble/HiFi.conf $(DESTDIR)$(PREFIX)/share/alsa/ucm2/Qualcomm/sm8450/xiaomi-marble/
+	install -m 644 alsa/ucm2/Qualcomm/sm8450/xiaomi-marble/*.conf $(DESTDIR)$(PREFIX)/share/alsa/ucm2/Qualcomm/sm8450/xiaomi-marble/
+	# NetworkManager runs symlinks into no-wait.d without delaying other events.
+	install -D -m 755 network-manager/90-marble-voice-profile $(DESTDIR)$(PREFIX)/lib/NetworkManager/dispatcher.d/no-wait.d/90-marble-voice-profile
+	ln -sfn no-wait.d/90-marble-voice-profile $(DESTDIR)$(PREFIX)/lib/NetworkManager/dispatcher.d/90-marble-voice-profile
 ifeq ($(WITH_HEADSET_HIRES),1)
 	install -d $(DESTDIR)$(PREFIX)/share/wireplumber/wireplumber.conf.d
 	install -m 644 wireplumber/99-marble-headset-hires.conf $(DESTDIR)$(PREFIX)/share/wireplumber/wireplumber.conf.d/
