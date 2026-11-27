@@ -1,0 +1,9 @@
+[Unit]
+Description=Marble camera output on /dev/%I
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+ExecStart=/usr/libexec/marble-camera /dev/%I
+Restart=on-failure
+RestartSec=3

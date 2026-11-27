@@ -33,6 +33,9 @@ Provides userland configuration, ALSA UCM2 audio profiles, udev rules, performan
 
 ### Build
 
+Building the camera service requires the GStreamer development files for
+`gstreamer-app-1.0` and `gstreamer-video-1.0`.
+
 ```bash
 make
 ```
@@ -42,6 +45,28 @@ make
 ```bash
 sudo make install PREFIX=/usr
 ```
+
+### Cameras
+
+Select a camera by name in a V4L2 or PipeWire application. Each output provides
+480×640 portrait video in YUYV format with the phone held upright.
+
+| Camera | Sensor | V4L2 device |
+| --- | --- | --- |
+| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` |
+| Marble Front | Samsung S5K3P9 | `/dev/video41` |
+| Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` |
+
+Install the matching marble kernel and v4l2loopback module, plus GStreamer's
+libcamera, base and good plugins. On Debian the runtime plugin packages are
+`gstreamer1.0-libcamera`, `gstreamer1.0-plugins-base` and
+`gstreamer1.0-plugins-good`. The services start automatically when udev
+discovers the cameras and release each sensor when capture ends. For direct
+libcamera access, close the application using the lens and run `qcam` or `cam`.
+
+The front and macro sensor port comes from LazyBonesLZY. The V4L2 bridge
+adapts bluseliu50's on-demand camera design from yzddmr6's Xiaomi Pad 8 Pro
+project. [Camera source credits and license](camera/COPYING)
 
 ### Wired audio requirements
 

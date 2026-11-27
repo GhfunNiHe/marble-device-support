@@ -11,7 +11,7 @@ WITH_IMS ?= 0
 WITH_HEADSET_HIRES ?= 0
 IMS_PACKAGES = qmi-glib qrtr-glib gio-2.0 glib-2.0
 
-BIN = marble-touchboost
+BIN = marble-touchboost marble-camera
 ifeq ($(WITH_IMS),1)
 BIN += marble-imsctl
 endif
@@ -23,6 +23,10 @@ all: $(BIN)
 marble-touchboost: src/marble-touchboost.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
+marble-camera: camera/marble-camera.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $$($(PKG_CONFIG) --cflags gstreamer-app-1.0 gstreamer-video-1.0) \
+		$(LDFLAGS) -o $@ $< $$($(PKG_CONFIG) --libs gstreamer-app-1.0 gstreamer-video-1.0)
+
 marble-imsctl: src/marble-imsctl.c
 	$(PKG_CONFIG) --atleast-version=1.39.1 qmi-glib
 	$(PKG_CONFIG) --exists $(IMS_PACKAGES)
@@ -30,7 +34,7 @@ marble-imsctl: src/marble-imsctl.c
 		$(LDFLAGS) -o $@ $< $$($(PKG_CONFIG) --libs $(IMS_PACKAGES))
 
 clean:
-	rm -f marble-touchboost marble-imsctl
+	rm -f marble-touchboost marble-imsctl marble-camera
 
 install: all
 	# Binary and helper scripts
@@ -40,6 +44,11 @@ install: all
 	install -m 755 scripts/marble-panel-on.sh $(DESTDIR)$(PREFIX)/libexec/marble-panel-on
 	install -m 755 scripts/marble-compositor-boost.sh $(DESTDIR)$(PREFIX)/libexec/marble-compositor-boost
 	install -m 755 scripts/marble-helper $(DESTDIR)$(PREFIX)/libexec/marble-helper
+
+	# Camera module options and desktop integration
+	install -D -m 644 modprobe/marble-camera.conf $(DESTDIR)$(PREFIX)/lib/modprobe.d/marble-camera.conf
+	install -D -m 644 wireplumber/50-marble-camera.conf $(DESTDIR)$(PREFIX)/share/wireplumber/wireplumber.conf.d/50-marble-camera.conf
+	install -D -m 644 camera/COPYING $(DESTDIR)$(PREFIX)/share/doc/marble-device-support/camera-COPYING
 
 	# ALSA UCM2 profiles
 	install -d $(DESTDIR)$(PREFIX)/share/alsa/ucm2/conf.d/sm8450
@@ -55,11 +64,13 @@ endif
 	install -d $(DESTDIR)$(PREFIX)/lib/udev/rules.d
 	install -m 644 udev/60-marble-storage.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/61-marble-gpu.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
+	install -m 644 udev/72-marble-camera.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/81-libssc-xiaomi-marble.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/90-iio-sensor-proxy-ssc-accel-proximity.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 
 	# systemd units
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system
+	install -m 644 systemd/marble-camera@.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-hardware-tuning.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-touchboost.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-panel-on.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
