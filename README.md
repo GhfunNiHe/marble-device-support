@@ -77,6 +77,14 @@ on-demand camera design from yzddmr6's Xiaomi Pad 8 Pro project.
 [OV64B40 kernel patches](https://github.com/dianqk/nixos-android-devices/blob/17f4a785e2737d4635d2bf55369e519a635bde49/pkgs/linux-kernel/sm7475/marble/PATCHES.md#cameras)
 and [V4L2 bridge source credits and license](camera/COPYING).
 
+### Built-in microphones
+
+Desktop recording captures the top microphone on the left channel and the
+bottom microphone on the right at 48 kHz, matching the speakers. The marble
+device tree supplies MIC BIAS4 to AMIC5 and assigns separate SoundWire ports
+to ADC1 and ADC4.
+Plugging in a 3.5 mm headset with a microphone selects the headset input.
+
 ### Cellular calls
 
 On Debian, install `plasma-dialer` for calls and `spacebar` for SMS. Handset
