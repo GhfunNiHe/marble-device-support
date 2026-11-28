@@ -5,8 +5,10 @@ After=qrtr-ns.service
 Wants=qrtr-ns.service
 
 [Service]
-Type=oneshot
+Type=exec
 ExecStart=/usr/libexec/marble-helper ims-enable
+# apply returns 2 when the modem accepted the settings but IMS is unregistered.
+SuccessExitStatus=2
 RemainAfterExit=yes
 
 [Install]

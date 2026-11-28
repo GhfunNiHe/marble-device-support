@@ -200,6 +200,9 @@ JSON inputs are hidden from the daemon so the DSP can use that registry directly
 
 Its WLAN blacklist requires `marble-mac-restore.service` to be enabled and a
 kernel that reads the persist-derived `wlan_mac.bin`; keep these together.
+When the onboard Bluetooth controller appears, udev starts
+`marble-bt-addr@hciN.service` for that controller. The service uses the
+staged WLAN address to configure the missing public address through BlueZ.
 `ct-data` stays disconnected until explicitly activated and is installed with
 mode 0600. Camera tuning currently supplies black level only.
 
@@ -212,7 +215,12 @@ sudo systemctl enable marble-modem-recover.timer marble-ims-enable.service
 ```
 
 IMS additionally requires the modem/QRTR stack and 81voltd; omit the IMS unit
-when building with `WITH_IMS=0`. Debian packages still own dependencies,
+when building with `WITH_IMS=0`. The kernel exposes QRTR in the initial network
+namespace, so the Debian integration runs 81voltd in that namespace.
+The desktop can start while the modem registers. With a locked SIM, the
+modem can accept the IMS settings and report that registration is pending.
+Use `sudo /usr/libexec/marble-imsctl status` to see the current registration.
+Debian packages still own dependencies,
 maintainer hooks and `dh_fixperms` handling. On other distributions adapt
 service names and package file manifests before selecting this integration.
 The base `install` does not install the Debian recovery/configuration set.

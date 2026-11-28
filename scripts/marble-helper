@@ -1,11 +1,11 @@
 #!/bin/sh
 # marble: device-side oneshots and daemons; select one with $1.
 
-# Factory WLAN/BT MACs from persist: stage the file before ath11k_pci loads,
-# then push WLAN MAC - 1 to hci0 (the QCA NV has no BD_ADDR).
+# Both radios use the factory WLAN address file staged before ath11k loads.
+WLAN_MAC_FILE=/lib/firmware/ath11k/WCN6855/hw2.1/wlan_mac.bin
+
 mac_restore() {
 	set -eu
-	DST=/lib/firmware/ath11k/WCN6855/hw2.1/wlan_mac.bin
 	PERSIST_SRC=/persist/qca6490/wlan_mac.bin
 	MNT=/run/marble-persist
 	src=
@@ -42,10 +42,8 @@ mac_restore() {
 		exit 1
 	fi
 
-	wlan=$(sed -n 's/^wlan0=//p' "$src" | tr -d '\r\n' | tail -c 12)
-
 	# Copy unconditionally: a stale file would pin the wrong address forever.
-	install -Dm644 "$src" "$DST"
+	install -Dm644 "$src" "$WLAN_MAC_FILE"
 
 	if [ "$src" != "$PERSIST_SRC" ]; then
 		umount "$MNT" 2>/dev/null || true
@@ -53,49 +51,56 @@ mac_restore() {
 	fi
 
 	modprobe ath11k_pci
+}
 
-	case $wlan in
-		'' | *[!0-9A-Fa-f]*)
-			echo "cannot parse a WLAN MAC out of persist; leaving Bluetooth unconfigured"
-			exit 0
-			;;
+# BlueZ 5.85 needs pollable stdin for non-interactive management commands.
+bt_mgmt() {
+	true | timeout 5 btmgmt --index "$index" "$@"
+}
+
+bt_addr() {
+	set -eu
+	controller=${1:-}
+	index=${controller#hci}
+	case "$index" in
+		'' | *[!0-9]*) echo "Invalid HCI controller: $controller" >&2; return 1 ;;
 	esac
-	if [ ${#wlan} -ne 12 ]; then
-		echo "WLAN MAC '$wlan' is not 12 hex digits; leaving Bluetooth unconfigured"
-		exit 0
+	if ! grep -Fxq 'OF_COMPATIBLE_0=qcom,wcn6855-bt' "/sys/class/bluetooth/$controller/device/uevent"; then
+		echo "$controller is not the onboard WCN6855" >&2
+		return 1
 	fi
 
-	wlan=$(echo "$wlan" | tr 'a-f' 'A-F')
-	last=$((0x${wlan#??????????} - 1))
-	[ $last -ge 0 ] || last=255
-	addr=$(printf '%s%02X' "${wlan%??}" $last | sed 's/../&:/g;s/:$//')
+	wlan=$(sed -n 's/^wlan0=\([[:xdigit:]]\{12\}\)$/\1/p' "$WLAN_MAC_FILE" | tr 'a-f' 'A-F')
+	if [ "${#wlan}" -ne 12 ]; then
+		echo "Invalid factory WLAN address in $WLAN_MAC_FILE" >&2
+		return 1
+	fi
+	last=$(( (0x${wlan#??????????} + 255) % 256 ))
+	addr=$(printf '%s%02X' "${wlan%??}" "$last" | sed 's/../&:/g;s/:$//')
 
+	# The sysfs add event precedes QCA setup. The normal management index
+	# appears only after the controller has a valid public address.
+	requested=no
 	i=0
-	while [ ! -d /sys/class/bluetooth/hci0 ] && [ $i -lt 30 ]; do
+	while [ "$i" -lt 30 ]; do
+		current=$(bt_mgmt info 2>/dev/null | awk '$1 == "addr" {print $2; exit}')
+		if [ -n "$current" ]; then
+			if [ "$current" = "$addr" ]; then
+				echo "$controller public address verified: $addr"
+				return 0
+			fi
+			echo "$controller already has address $current, expected $addr" >&2
+			return 1
+		fi
+		if [ "$requested" = no ] && bt_mgmt config 2>/dev/null | grep -Eq 'missing options:.* public-address( |$)'; then
+			bt_mgmt public-addr "$addr"
+			requested=yes
+		fi
 		sleep 1
 		i=$((i + 1))
 	done
-	if [ ! -d /sys/class/bluetooth/hci0 ]; then
-		echo "no hci0 after ${i}s; leaving Bluetooth unconfigured"
-		exit 0
-	fi
-
-	# Power down to reprogram, then restart bluetoothd to re-enumerate.
-	i=0
-	while [ $i -lt 5 ]; do
-		btmgmt --index 0 power off >/dev/null 2>&1 || true
-		if btmgmt --index 0 public-addr "$addr" >/dev/null 2>&1; then
-			echo "hci0 public address set to $addr"
-			btmgmt --index 0 power on >/dev/null 2>&1 || true
-			systemctl --no-block restart bluetooth.service </dev/null >/dev/null 2>&1 || true
-			exit 0
-		fi
-		sleep 2
-		i=$((i + 1))
-	done
-
-	echo "could not set the hci0 public address to $addr"
-	exit 0
+	echo "$controller did not register with its factory Bluetooth address ($addr)" >&2
+	return 1
 }
 
 # SLPI crashes without recreating /dev/fastrpc-sdsp; the udev trigger misses it.
@@ -165,29 +170,34 @@ modem_sim_wait() {
 # The modem enables IMS only after the AP pushes the IMSS setting.
 ims_enable() {
 	set -eu
-	CTL=/usr/libexec/marble-imsctl
 
+	# apply uses both IMS settings (18) and IMS application (33) on node 0.
 	i=0
 	while [ "$i" -lt 90 ]; do
-		if qrtr-lookup 2>/dev/null | grep -q 'IMS application service'; then
-			break
+		if qrtr-lookup | awk '
+			$1 == 18 && $4 == 0 { settings = 1 }
+			$1 == 33 && $4 == 0 { application = 1 }
+			END { exit !(settings && application) }
+		'; then
+			exec /usr/libexec/marble-imsctl apply
 		fi
 		i=$((i + 1))
 		sleep 2
 	done
 
-	# Idempotent: the modem stores it in NV.
-	exec "$CTL" apply
+	echo "Modem QRTR node 0 did not advertise both IMS settings (18) and IMS application (33)" >&2
+	exit 1
 }
 
 case ${1:-} in
 	mac-restore) mac_restore ;;
+	bt-addr) bt_addr "${2:-}" ;;
 	sensors-watch) sensors_watch ;;
 	modem-recover) modem_recover ;;
 	modem-sim-wait) modem_sim_wait ;;
 	ims-enable) ims_enable ;;
 	*)
-		echo "usage: $0 {mac-restore|sensors-watch|modem-recover|modem-sim-wait|ims-enable}" >&2
+		echo "usage: $0 {mac-restore|bt-addr|sensors-watch|modem-recover|modem-sim-wait|ims-enable}" >&2
 		exit 2
 		;;
 esac

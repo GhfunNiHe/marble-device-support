@@ -100,6 +100,11 @@ endif
 # Keep these assets here, so packaging only selects the installation flavor.
 install-debian: install
 	install -m 644 systemd/marble-mac-restore.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
+	install -m 644 systemd/marble-bt-addr@.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
+	install -m 644 udev/80-marble-bluetooth.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
+ifeq ($(WITH_IMS),1)
+	install -D -m 644 systemd/debian/81voltd.service.d/60-marble-qrtr.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/81voltd.service.d/60-marble-qrtr.conf
+endif
 	# This watcher restarts Debian's hexagonrpcd wrapper by name.
 	install -m 644 systemd/marble-sensors-watch.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-modem-recover.service systemd/marble-modem-recover.timer $(DESTDIR)$(PREFIX)/lib/systemd/system/
