@@ -91,6 +91,25 @@ trusted application's response and clears the factory information buffer.
 The marble FPC sensor tested here reports model byte `0x18`. The reader can
 be claimed only when that model responds.
 
+Use Debian's `fprintd` for the D-Bus service. On a new installation the
+marble libfprint driver also needs the sensor helper shown above, access to
+`/dev/tee0` from the service, and the read-only firmware mount. Check the
+installed service version with `apt-cache policy fprintd libpam-fprintd`
+before comparing results. Debian forky's arm64 `1.94.5-4+b2` could still
+list the reader after suspend while claiming it failed with a broken pipe.
+A local test build fixed the broken pipe by initializing
+`sleep_inhibit_fd` to `-1` in `fprint_manager_init()`. To check a newer
+Debian build, claim and release the reader after resume.
+
+Enrollment work starts at the stock Gatekeeper 1.0 service. On the tested
+mainline kernel, the Android hardware service manager did not answer on
+`/dev/hwbinder`, and the stock listener daemon needed `/dev/qseecom`.
+The next milestone is for Gatekeeper to authorize a fresh sensor challenge
+after the user confirms their credential. Once the driver can enroll and
+match prints, test through KDE, list the new print with
+`fprintd-list "$USER"`, and check both a match and a non-match with
+`fprintd-verify "$USER"`.
+
 LazyBonesLZY ported the marble fingerprint kernel drivers. Fingerprint Cards
 AB credits Aleksej Makarov and Henrik Tillman for the FPC driver. The client
 uses ianchb's QSEECom object interface header and Qualcomm's MINK adaptor.
