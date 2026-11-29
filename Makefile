@@ -144,6 +144,6 @@ endif
 		-e 's|^After=hexagonrpcd-sdsp\.service$$|After=hexagonrpcd.service|' \
 		$(DESTDIR)$(PREFIX)/lib/systemd/system/iio-sensor-proxy.service.d/60-marble-sensors.conf
 	install -m 644 systemd/debian/iio-sensor-proxy.service.d/70-marble-restart.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/iio-sensor-proxy.service.d/
-	# Persist-derived Bluetooth addressing must not race bootmac's address.
+	# Only the modem supplies the onboard controller's public address.
 	install -d $(DESTDIR)/etc/systemd/system
 	ln -sfn /dev/null $(DESTDIR)/etc/systemd/system/bootmac-bluetooth.service

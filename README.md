@@ -282,8 +282,12 @@ The Debian package handles this cleanup during upgrades.
 Its WLAN blacklist requires `marble-mac-restore.service` to be enabled and a
 kernel that reads the persist-derived `wlan_mac.bin`; keep these together.
 When the onboard Bluetooth controller appears, udev starts
-`marble-bt-addr@hciN.service` for that controller. The service uses the
-staged WLAN address to configure the missing public address through BlueZ.
+`marble-bt-addr@hciN.service` for that controller. It reads the Bluetooth
+address from the modem with `qmicli`, reverses the six bytes into BlueZ display
+order, and verifies the public address after setting it. If the modem is still
+starting, only the Bluetooth service retries. Upgrades from the WLAN-derived
+address take effect the next time the controller registers, normally at reboot.
+Previously paired devices may need to be paired again.
 `ct-data` stays disconnected until explicitly activated and is installed with
 mode 0600. Camera tuning currently supplies black level only.
 

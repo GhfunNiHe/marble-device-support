@@ -1,12 +1,10 @@
 #!/bin/sh
 # marble: device-side oneshots and daemons; select one with $1.
 
-# Both radios use the factory WLAN address file staged before ath11k loads.
-WLAN_MAC_FILE=/lib/firmware/ath11k/WCN6855/hw2.1/wlan_mac.bin
-
 mac_restore() {
 	set -eu
 	PERSIST_SRC=/persist/qca6490/wlan_mac.bin
+	WLAN_MAC_FILE=/lib/firmware/ath11k/WCN6855/hw2.1/wlan_mac.bin
 	MNT=/run/marble-persist
 	src=
 
@@ -70,20 +68,33 @@ bt_addr() {
 		return 1
 	fi
 
-	wlan=$(sed -n 's/^wlan0=\([[:xdigit:]]\{12\}\)$/\1/p' "$WLAN_MAC_FILE" | tr 'a-f' 'A-F')
-	if [ "${#wlan}" -ne 12 ]; then
-		echo "Invalid factory WLAN address in $WLAN_MAC_FILE" >&2
-		return 1
+	if ! reply=$(LC_ALL=C timeout 10 qmicli -d qrtr://0 --dms-get-mac-address=bt); then
+		echo "Could not read the modem Bluetooth address for $controller; will retry" >&2
+		return 75
 	fi
-	last=$(( (0x${wlan#??????????} + 255) % 256 ))
-	addr=$(printf '%s%02X' "${wlan%??}" "$last" | sed 's/../&:/g;s/:$//')
+	# QMI DMS returns the six Bluetooth address octets least significant first.
+	addr=$(printf '%s\n' "$reply" | LC_ALL=C awk '
+		NF == 1 && split($1, byte, ":") == 6 {
+			for (i = 1; i <= 6; i++)
+				if (byte[i] !~ /^[[:xdigit:]][[:xdigit:]]$/) next
+			addr = byte[6] ":" byte[5] ":" byte[4] ":" byte[3] ":" byte[2] ":" byte[1]
+			count++
+		}
+		END { if (count == 1) print toupper(addr) }
+	')
+	case "$addr" in
+	''|00:00:00:00:00:00|FF:FF:FF:FF:FF:FF)
+		echo "Modem DMS returned an invalid Bluetooth address for $controller" >&2
+		return 1
+		;;
+	esac
 
 	# The sysfs add event precedes QCA setup. The normal management index
 	# appears only after the controller has a valid public address.
 	requested=no
 	i=0
 	while [ "$i" -lt 30 ]; do
-		current=$(bt_mgmt info 2>/dev/null | awk '$1 == "addr" {print $2; exit}')
+		current=$(bt_mgmt info 2>/dev/null | awk '$1 == "addr" {print toupper($2); exit}')
 		if [ -n "$current" ]; then
 			if [ "$current" = "$addr" ]; then
 				echo "$controller public address verified: $addr"
