@@ -1,0 +1,47 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+
+mode=${1:---touch}
+case "$#:$mode" in
+    0:--touch|1:--touch|1:--load-only|1:--check-enrollment-challenge) ;;
+    *) echo 'Usage: marble-fpc-test [--touch|--load-only|--check-enrollment-challenge]' >&2; exit 2 ;;
+esac
+if [ "$(id -u)" -ne 0 ]; then
+    echo 'Run marble-fpc-test with sudo.' >&2
+    exit 1
+fi
+if [ ! -c /dev/tee0 ]; then
+    echo 'Qualcomm TEE is unavailable. Check that the qcomtee module is loaded.' >&2
+    exit 1
+fi
+helper=$(dirname "$(readlink -f "$0")")/../libexec/marble-fpc-sensor
+if [ ! -x "$helper" ]; then
+    echo "Missing fingerprint diagnostic: $helper" >&2
+    exit 1
+fi
+
+firmware=$(mktemp -d /run/marble-fpc-firmware.XXXXXXXX)
+child=
+cleanup() {
+    if [ -n "$child" ]; then
+        kill -TERM "$child" 2>/dev/null || :
+        wait "$child" 2>/dev/null || :
+    fi
+    if mountpoint -q "$firmware"; then umount "$firmware"; fi
+    rmdir "$firmware"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mount -t vfat -o ro,nosuid,nodev,noexec /dev/disk/by-partlabel/modem_a "$firmware"
+if [ "$mode" = --touch ]; then
+    echo 'At TOUCH_READY, rest a fingertip on the side key for one second, then lift it.'
+fi
+"$helper" "$mode" "$firmware/image" &
+child=$!
+status=0
+wait "$child" || status=$?
+child=
+exit "$status"

@@ -1,0 +1,15 @@
+marble-fpc-test
+
+The diagnostic and runtime firmware loader are distributed under the MIT
+license. fpc_qtee_compat.h is from ianchb's Xiaomi Sheng FPC1553 project,
+revision 76e7301163b0e708f609c9864b3e5833e9f57402 (Apache-2.0).
+See LICENSE for the Apache license and COPYING for the MIT license.
+
+The following is the upstream project's notice:
+
+Xiaomi Sheng FPC1553 user-space support
+
+This product includes software developed by the libfprint and fprintd
+projects, Qualcomm Innovation Center, Inc., Laurence Lundblade and their
+contributors.  See LICENSES/, UPSTREAM_CHANGES.md and prebuilt/aarch64/README.md
+for component-specific licensing and source locations.

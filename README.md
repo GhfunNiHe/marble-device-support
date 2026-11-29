@@ -47,6 +47,57 @@ make
 sudo make install PREFIX=/usr
 ```
 
+### Side fingerprint sensor
+
+On a marble with the **FPC 1540** sensor, the diagnostic can ask the stock
+`fpcmar` trusted application to wait for a finger. It requires the FPC kernel
+driver, Qualcomm QTEE at `/dev/tee0`, and the stock firmware on `modem_a`.
+It mounts that partition read-only for the duration of the test. For a native
+build, install libminkadaptor 1.2.9 with its pkg-config file and Linux UAPI
+headers that define `TEE_IMPL_ID_QTEE`.
+
+```sh
+make marble-fpc-sensor
+sudo make install-fingerprint
+sudo marble-fpc-test
+```
+
+When `TOUCH_READY` appears, rest a fingertip on the side key for a second
+and lift it. The test waits up to four minutes. `TOUCH_CONFIRMED` requires a
+new interrupt and a positive finger-presence result from the trusted
+application. To test enrollment challenge rotation without touching the
+sensor, run `sudo marble-fpc-test --check-enrollment-challenge`.
+`CHALLENGE_CONFIRMED` requires two distinct, nonzero responses in the same
+session. Fingerprint enrollment, matching and desktop unlock are still
+unavailable. Goodix 3626 hardware needs a different user-space client.
+
+The libfprint driver can claim the FPC sensor by starting
+`/usr/libexec/marble-fpc-sensor --session /run/marble/fingerprint/firmware/image`
+with two pipes. The firmware directory must already be mounted read-only.
+The process returns `READY` after it has acquired the device lock, initialized
+the signed application and sensor, and read the FPC hardware ID. It holds the
+lock for the lifetime of the claim. Commands and replies are newline-delimited.
+
+| Command | Reply |
+| --- | --- |
+| `WAIT` | `ARMED` when the sensor is waiting, then `TOUCH` after it confirms finger presence. |
+| `WATCH` | `ARMED` once, then `PRESENT` and `ABSENT` as the trusted application confirms contact and lift-off. |
+| `CANCEL` | An active wait completes with `ERROR 125` (ECANCELED). The claim stays open. |
+| `CLOSE` | `OK` after the sensor powers down and the claim is released. Closing the input pipe also releases the claim. |
+
+An error reply contains `ERROR` and a positive Linux error number. Diagnostic
+messages go to standard error. The process reads the chip model from the
+trusted application's response and clears the factory information buffer.
+The marble FPC sensor tested here reports model byte `0x18`. The reader can
+be claimed only when that model responds.
+
+LazyBonesLZY ported the marble fingerprint kernel drivers. Fingerprint Cards
+AB credits Aleksej Makarov and Henrik Tillman for the FPC driver. The client
+uses ianchb's QSEECom object interface header and Qualcomm's MINK adaptor.
+[Kernel port](https://github.com/LazyBonesLZY/linux-marble/commit/07d993a17b11f0da3d8d942f228e6ddc20341867) ·
+[ianchb's interface header](https://github.com/ianchb/xiaomi-sheng-fingerprint/blob/76e7301163b0e708f609c9864b3e5833e9f57402/backend/include/fpc_qtee_compat.h) ·
+[Qualcomm MINK adaptor](https://github.com/qualcomm/minkipc/tree/ce145804d9e994e0a7913f8d224d52e84bce6608/libminkadaptor)
+
 ### Cameras
 
 Select a camera by name in a V4L2 or PipeWire application. The bridge outputs

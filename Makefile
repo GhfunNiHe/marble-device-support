@@ -9,6 +9,11 @@ LDFLAGS ?=
 WITH_IMS ?= 0
 # Enable only with the matching high-rate kernel and AudioReach topology.
 WITH_HEADSET_HIRES ?= 0
+# The FPC diagnostic needs Qualcomm's libminkadaptor and QTEE kernel headers.
+WITH_FINGERPRINT ?= 0
+MINK_CFLAGS = $(shell $(PKG_CONFIG) --cflags minkadaptor)
+MINK_LIBS = $(shell $(PKG_CONFIG) --libs minkadaptor)
+FPC_SRC = fingerprint/fpcmar-sensor.c fingerprint/marble_touch.c fingerprint/marble_firmware.c
 IMS_PACKAGES = qmi-glib qrtr-glib gio-2.0 glib-2.0
 
 BIN = marble-touchboost marble-camera
@@ -19,6 +24,21 @@ endif
 .PHONY: all clean install install-debian
 
 all: $(BIN)
+
+marble-fpc-sensor: $(FPC_SRC) fingerprint/fpc_qtee_compat.h fingerprint/marble_sensor.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -D_GNU_SOURCE $(MINK_CFLAGS) $(FPC_SRC) $(LDFLAGS) $(MINK_LIBS) -o $@
+
+.PHONY: install-fingerprint
+install-fingerprint: marble-fpc-sensor
+	install -D -m 755 marble-fpc-sensor $(DESTDIR)$(PREFIX)/libexec/marble-fpc-sensor
+	install -D -m 755 fingerprint/marble-fpc-test $(DESTDIR)$(PREFIX)/sbin/marble-fpc-test
+	install -d $(DESTDIR)$(PREFIX)/share/doc/marble-fpc-test
+	install -m 644 fingerprint/COPYING fingerprint/LICENSE fingerprint/NOTICE $(DESTDIR)$(PREFIX)/share/doc/marble-fpc-test/
+
+ifeq ($(WITH_FINGERPRINT),1)
+all: marble-fpc-sensor
+install: install-fingerprint
+endif
 
 marble-touchboost: src/marble-touchboost.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
@@ -34,7 +54,7 @@ marble-imsctl: src/marble-imsctl.c
 		$(LDFLAGS) -o $@ $< $$($(PKG_CONFIG) --libs $(IMS_PACKAGES))
 
 clean:
-	rm -f marble-touchboost marble-imsctl marble-camera
+	rm -f marble-touchboost marble-imsctl marble-camera marble-fpc-sensor
 
 install: all
 	# Binary and helper scripts
