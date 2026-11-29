@@ -247,8 +247,8 @@ Installing with the option disabled does not remove a previously installed rule.
 This fork also owns the runtime support previously kept in Debian packaging:
 
 * `src/marble-imsctl.c`: QMI IMS enablement and status/check commands.
-* `scripts/marble-helper`: factory MAC restoration, sensor recovery, modem
-  recovery/SIM wait, and IMS startup; service units live in `systemd/`.
+* `scripts/marble-helper` restores factory radio addresses, waits for the SIM,
+  recovers the modem, and starts IMS. Its service units live in `systemd/`.
 * `modprobe/`, `network-manager/`, and `camera/`: WLAN load ordering, an opt-in
   China Telecom APN, and the IMX355 black-level configuration.
 * `systemd/debian/`: hexagonrpcd wrapper and sensor restart drop-ins.
@@ -262,11 +262,22 @@ sudo make WITH_IMS=1 PREFIX=/usr install-debian
 ```
 
 `DESTDIR` is supported for staging. `install-debian` includes the base install,
-selects `hexagonrpcd.service`, installs the recovery units, and masks the
+selects `hexagonrpcd.service`, installs the modem recovery timer, and masks the
 competing `bootmac-bluetooth.service`. It does not start any services.
 On Debian, the sensor daemon starts when the SDSP FastRPC node is available.
 It serves the compiled sensor registry from firmware-xiaomi-marble. The raw
 JSON inputs are hidden from the daemon so the DSP can use that registry directly.
+
+If you installed `marble-sensors-watch.service` with `make install-debian`,
+run these commands once before updating your manual installation.
+
+```sh
+sudo systemctl disable --now marble-sensors-watch.service
+sudo rm -f /usr/lib/systemd/system/marble-sensors-watch.service
+sudo systemctl daemon-reload
+```
+
+The Debian package handles this cleanup during upgrades.
 
 Its WLAN blacklist requires `marble-mac-restore.service` to be enabled and a
 kernel that reads the persist-derived `wlan_mac.bin`; keep these together.
@@ -280,7 +291,7 @@ After installation on a compatible Debian system, enable the additional units:
 
 ```sh
 sudo systemctl daemon-reload
-sudo systemctl enable marble-mac-restore.service marble-sensors-watch.service
+sudo systemctl enable marble-mac-restore.service
 sudo systemctl enable marble-modem-recover.timer marble-ims-enable.service
 ```
 

@@ -125,8 +125,6 @@ install-debian: install
 ifeq ($(WITH_IMS),1)
 	install -D -m 644 systemd/debian/81voltd.service.d/60-marble-qrtr.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/81voltd.service.d/60-marble-qrtr.conf
 endif
-	# This watcher restarts Debian's hexagonrpcd wrapper by name.
-	install -m 644 systemd/marble-sensors-watch.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-modem-recover.service systemd/marble-modem-recover.timer $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -D -m 644 systemd/debian/ModemManager.service.d/60-marble-suspend.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/ModemManager.service.d/60-marble-suspend.conf
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/qcom-modem-setup.service.d

@@ -103,18 +103,6 @@ bt_addr() {
 	return 1
 }
 
-# SLPI crashes without recreating /dev/fastrpc-sdsp; the udev trigger misses it.
-sensors_watch() {
-	dmesg -W | while read -r line; do
-		case $line in
-			*"crash detected in slpi"*)
-				sleep 3
-				systemctl --no-block try-restart hexagonrpcd.service
-				;;
-		esac
-	done
-}
-
 # ModemManager never retries a modem stuck in failed/sim-missing.
 modem_recover() {
 	set -u
@@ -192,12 +180,11 @@ ims_enable() {
 case ${1:-} in
 	mac-restore) mac_restore ;;
 	bt-addr) bt_addr "${2:-}" ;;
-	sensors-watch) sensors_watch ;;
 	modem-recover) modem_recover ;;
 	modem-sim-wait) modem_sim_wait ;;
 	ims-enable) ims_enable ;;
 	*)
-		echo "usage: $0 {mac-restore|bt-addr|sensors-watch|modem-recover|modem-sim-wait|ims-enable}" >&2
+		echo "usage: $0 {mac-restore|bt-addr|modem-recover|modem-sim-wait|ims-enable}" >&2
 		exit 2
 		;;
 esac
