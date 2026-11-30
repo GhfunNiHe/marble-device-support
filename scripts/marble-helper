@@ -124,20 +124,72 @@ modem_recover() {
 	log() { logger -t marble-modem-recover "$*"; }
 
 	i=0
-	while [ "$i" -lt 10 ]; do
+	while [ "$i" -lt 40 ]; do
 		i=$((i + 1))
 		state=$(modem_field state)
 		case "$state" in
-		registered | enabled | locked | connecting | connected | initializing | enabling)
+		registered | enabled | connecting | connected | initializing | enabling)
 			log "modem state '$state', nothing to do"
 			exit 0
+			;;
+		locked)
+			# Locked can be a transient probe state before ModemManager
+			# settles on failed/sim-missing; only a PIN wait is final.
+			unlock=$(modem_field unlock-required)
+			case "$unlock" in
+			'' | --) ;;
+			*)
+				log "modem locked waiting for '$unlock', nothing to do"
+				exit 0
+				;;
+			esac
 			;;
 		failed)
 			reason=$(modem_field state-failed-reason)
 			if [ "$reason" = "sim-missing" ]; then
-				log "modem stuck in failed/sim-missing, restarting qcom-modem-setup + ModemManager"
-				systemctl restart qcom-modem-setup.service || true
-				systemctl restart ModemManager.service || true
+				log "modem failed/sim-missing, waiting for the UIM primary GW index"
+
+				# ModemManager reads index_gw_primary from Get Card Status
+				# once and treats 0xFF as a missing SIM. Wait until the UIM
+				# exposes the index before giving ModemManager another probe.
+				i=0
+				while [ "$i" -lt 60 ]; do
+					if qmicli -d qrtr://0 --uim-get-card-status 2>/dev/null |
+						grep -Eq "Primary GW:.*slot '[0-9]+', application '[0-9]+'"; then
+						break
+					fi
+					i=$((i + 1))
+					sleep 3
+				done
+				if [ "$i" -ge 60 ]; then
+					log "UIM primary GW index never appeared, leaving modem failed"
+					exit 0
+				fi
+
+				# Stop ModemManager first so qcom-modem-setup does not race
+				# its own UIM probe when the service starts it again.
+				log "UIM primary GW index ready, restarting ModemManager"
+				systemctl stop ModemManager.service || true
+				systemctl start ModemManager.service || true
+
+				i=0
+				while [ "$i" -lt 20 ]; do
+					i=$((i + 1))
+					state=$(modem_field state)
+					case "$state" in
+					registered | enabled | connecting | connected | initializing | enabling)
+						log "modem recovered (state '$state')"
+						exit 0
+						;;
+					failed)
+						log "modem still failed after the UIM became ready"
+						exit 1
+						;;
+					esac
+					sleep 3
+				done
+				log "modem did not recover after the UIM became ready"
+				exit 1
 			else
 				log "modem failed with reason '$reason', leaving it alone"
 			fi
@@ -163,7 +215,36 @@ modem_sim_wait() {
 		echo "W: sim_wait_time not found in $src, running it unmodified" >&2
 	fi
 
-	exec /bin/sh "$dst"
+	rc=0
+	/bin/sh "$dst" || rc=$?
+	if [ "$rc" -eq 0 ]; then
+		exit 0
+	fi
+
+	# The stock script does not retry the provisioning-session change; the
+	# UIM can answer it a moment after the first transaction times out.
+	cards=$(qmicli -d qrtr://0 --uim-get-card-status 2>/dev/null) || cards=
+	slot=$(printf '%s\n' "$cards" | grep -F "Card state: 'present'" -m1 -B1 |
+		head -n1 | cut -c7-7)
+	aid=$(printf '%s\n' "$cards" | grep -F 'usim (2)' -m1 -A3 |
+		tail -n1 | awk '{print $1}')
+	if [ -z "$slot" ] || [ -z "$aid" ]; then
+		echo "E: no present USIM to retry after qcom-modem-setup failed" >&2
+		exit "$rc"
+	fi
+
+	i=0
+	while [ "$i" -lt 3 ]; do
+		i=$((i + 1))
+		if qmicli -d qrtr://0 \
+			--uim-change-provisioning-session="slot=$slot,activate=yes,session-type=primary-gw-provisioning,aid=$aid"; then
+			exit 0
+		fi
+		sleep 3
+	done
+
+	echo "E: provisioning session still failing after $i retries" >&2
+	exit "$rc"
 }
 
 # The modem enables IMS only after the AP pushes the IMSS setting.
