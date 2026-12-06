@@ -9,6 +9,7 @@ Provides userland configuration, ALSA UCM2 audio profiles, udev rules, performan
 ## Contents
 
 * **ALSA UCM2**: Stereo speakers, WCD9385 3.5 mm headphones, and internal/headset microphone capture.
+* **WirePlumber**: Automatic profile and port selection for the marble sound card.
 * **udev rules**:
   * `60-marble-storage.rules`: UFS storage scheduler tuning.
   * `61-marble-gpu.rules`: Adreno 725 runtime autosuspend delay and devfreq floor.
@@ -46,6 +47,9 @@ make
 ```bash
 sudo make install PREFIX=/usr
 ```
+
+For an existing desktop session, run `systemctl --user restart wireplumber`
+after installation to load the audio policy.
 
 ### Side fingerprint sensor
 
