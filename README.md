@@ -222,7 +222,7 @@ software volume. Headphones retain their own gain setting.
 ### Optional 24-bit / 192 kHz headphones
 
 With WirePlumber 0.5, install the headphone-only rule using
-`sudo make WITH_HEADSET_HIRES=1 PREFIX=/usr install` (or `install-debian`).
+`sudo make WITH_HEADSET_HIRES=1 PREFIX=/usr install`.
 This option defaults to off. First install the matching kernel and topology:
 
 * Marble RX0 must preserve the negotiated format/rate instead of forcing S16/48,
@@ -245,74 +245,6 @@ After installing, restart the user's WirePlumber service with
 `/usr/share/wireplumber/wireplumber.conf.d/99-marble-headset-hires.conf` and restart
 WirePlumber before reverting to a kernel/topology without these capabilities.
 Installing with the option disabled does not remove a previously installed rule.
-
-### Additional Debian/Ubuntu integration
-
-This fork also owns the runtime support previously kept in Debian packaging:
-
-* `src/marble-imsctl.c`: QMI IMS enablement and status/check commands.
-* `scripts/marble-helper` restores factory radio addresses, waits for the SIM,
-  recovers the modem, and starts IMS. Its service units live in `systemd/`.
-* `modprobe/`, `network-manager/`, and `camera/`: WLAN load ordering, an opt-in
-  China Telecom APN, and the IMX355 black-level configuration.
-* `systemd/debian/`: hexagonrpcd wrapper and sensor restart drop-ins.
-
-The base build defaults to `WITH_IMS=0`. For the full Debian integration use
-libqmi >= 1.39.1, libqrtr-glib, GLib/GIO development packages and pkg-config:
-
-```sh
-make WITH_IMS=1
-sudo make WITH_IMS=1 PREFIX=/usr install-debian
-```
-
-`DESTDIR` is supported for staging. `install-debian` includes the base install,
-selects `hexagonrpcd.service`, installs the modem recovery timer, and masks the
-competing `bootmac-bluetooth.service`. It does not start any services.
-On Debian, the sensor daemon starts when the SDSP FastRPC node is available.
-It serves the compiled sensor registry from firmware-xiaomi-marble. The raw
-JSON inputs are hidden from the daemon so the DSP can use that registry directly.
-
-If you installed `marble-sensors-watch.service` with `make install-debian`,
-run these commands once before updating your manual installation.
-
-```sh
-sudo systemctl disable --now marble-sensors-watch.service
-sudo rm -f /usr/lib/systemd/system/marble-sensors-watch.service
-sudo systemctl daemon-reload
-```
-
-The Debian package handles this cleanup during upgrades.
-
-Its WLAN blacklist requires `marble-mac-restore.service` to be enabled and a
-kernel that reads the persist-derived `wlan_mac.bin`; keep these together.
-When the onboard Bluetooth controller appears, udev starts
-`marble-bt-addr@hciN.service` for that controller. It reads the Bluetooth
-address from the modem with `qmicli`, reverses the six bytes into BlueZ display
-order, and verifies the public address after setting it. If the modem is still
-starting, only the Bluetooth service retries. Upgrades from the WLAN-derived
-address take effect the next time the controller registers, normally at reboot.
-Previously paired devices may need to be paired again.
-`ct-data` stays disconnected until explicitly activated and is installed with
-mode 0600. Camera tuning currently supplies black level only.
-
-After installation on a compatible Debian system, enable the additional units:
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl enable marble-mac-restore.service
-sudo systemctl enable marble-modem-recover.timer marble-ims-enable.service
-```
-
-IMS additionally requires the modem/QRTR stack and 81voltd; omit the IMS unit
-when building with `WITH_IMS=0`. The kernel exposes QRTR in the initial network
-namespace, so the Debian integration runs 81voltd in that namespace.
-The desktop can start while the modem registers. With a locked SIM, the
-modem can accept the IMS settings and report that registration is pending.
-Use `sudo /usr/libexec/marble-imsctl status` to see the current registration.
-Debian packages still own dependencies,
-maintainer hooks and `dh_fixperms` handling. On other distributions adapt
-service names and package file manifests before selecting this integration.
-The base `install` does not install the Debian recovery/configuration set.
 
 ### Enabling Services (systemd)
 

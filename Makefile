@@ -21,7 +21,7 @@ ifeq ($(WITH_IMS),1)
 BIN += marble-imsctl
 endif
 
-.PHONY: all clean install install-debian
+.PHONY: all clean install
 
 all: $(BIN)
 
@@ -69,6 +69,9 @@ install: all
 	install -D -m 644 modprobe/marble-camera.conf $(DESTDIR)$(PREFIX)/lib/modprobe.d/marble-camera.conf
 	install -D -m 644 wireplumber/50-marble-camera.conf $(DESTDIR)$(PREFIX)/share/wireplumber/wireplumber.conf.d/50-marble-camera.conf
 	install -D -m 644 camera/COPYING $(DESTDIR)$(PREFIX)/share/doc/marble-device-support/camera-COPYING
+
+	# Load the WCD9385 codec and QRTR transport before audio/ModemManager start.
+	install -D -m 644 modules-load/modules-load.conf $(DESTDIR)$(PREFIX)/lib/modules-load.d/modules-load.conf
 
 	# ALSA UCM2 profiles
 	install -d $(DESTDIR)$(PREFIX)/share/alsa/ucm2/conf.d/sm8450
@@ -118,9 +121,7 @@ endif
 	install -d $(DESTDIR)$(PREFIX)/lib/environment.d
 	install -m 644 environment/90-xiaomi-marble.conf $(DESTDIR)$(PREFIX)/lib/environment.d/
 
-# Debian runs a wrapper unit rather than the per-DSP hexagonrpcd unit.
-# Keep these assets here, so packaging only selects the installation flavor.
-install-debian: install
+	# Debian runs a wrapper unit rather than the per-DSP hexagonrpcd unit.
 	install -m 644 systemd/marble-mac-restore.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-bt-addr@.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 udev/80-marble-bluetooth.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
