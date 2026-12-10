@@ -128,10 +128,7 @@ endif
 ifeq ($(WITH_IMS),1)
 	install -D -m 644 systemd/debian/81voltd.service.d/60-marble-qrtr.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/81voltd.service.d/60-marble-qrtr.conf
 endif
-	install -m 644 systemd/marble-modem-recover.service systemd/marble-modem-recover.timer $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -D -m 644 systemd/debian/ModemManager.service.d/60-marble-suspend.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/ModemManager.service.d/60-marble-suspend.conf
-	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/qcom-modem-setup.service.d
-	install -m 644 systemd/drop-ins/qcom-modem-setup.service.d/10-marble-sim-wait.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/qcom-modem-setup.service.d/
 	# NetworkManager requires keyfiles to be private, even with no credentials.
 	install -d $(DESTDIR)$(PREFIX)/lib/modprobe.d
 	install -m 644 modprobe/marble-wlan.conf $(DESTDIR)$(PREFIX)/lib/modprobe.d/
