@@ -95,6 +95,7 @@ endif
 	install -m 644 udev/72-marble-camera.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/81-libssc-xiaomi-marble.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/90-iio-sensor-proxy-ssc-accel-proximity.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
+	install -m 644 udev/90-marble-internal-storage.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 
 	# systemd units
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system

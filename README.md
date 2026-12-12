@@ -15,6 +15,7 @@ Provides userland configuration, ALSA UCM2 audio profiles, udev rules, performan
   * `61-marble-gpu.rules`: Adreno 725 runtime autosuspend delay and devfreq floor.
   * `81-libssc-xiaomi-marble.rules`: accelerometer mount matrix for the SSC sensors.
   * `90-iio-sensor-proxy-ssc-accel-proximity.rules`: asks `iio-sensor-proxy` for the accelerometer and the proximity sensor (upstream only enables light and compass).
+  * `90-marble-internal-storage.rules`: hides non-Linux UFS partitions (Android, firmware, persist, modem) from udisks clients such as GNOME Files.
 * **Services & Daemons**:
   * `marble-touchboost`: Low-overhead C daemon monitoring `/dev/input` to boost CPU frequency floor during active touch interaction, ensuring stable 120 Hz compositor response.
   * `marble-compositor-boost`: Applies `uclamp.min` (512) to wayland compositors (`phoc`, `kwin_wayland`, `gnome-shell`).
