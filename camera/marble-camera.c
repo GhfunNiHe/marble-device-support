@@ -27,22 +27,21 @@
 
 /* v4l2loopback 0.15.4 queues the current capture state in u.data[0..3]. */
 #define CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08e00000 + 1)
-#define CAPTURE_WIDTH 640
-#define CAPTURE_HEIGHT 480
-#define OUTPUT_WIDTH CAPTURE_HEIGHT
-#define OUTPUT_HEIGHT CAPTURE_WIDTH
-#define ROW_SIZE (OUTPUT_WIDTH * 2)
-#define FRAME_SIZE (ROW_SIZE * OUTPUT_HEIGHT)
+#define MAX_CAPTURE_WIDTH 1640
+#define MAX_CAPTURE_HEIGHT 1232
+#define MAX_FRAME_SIZE (MAX_CAPTURE_WIDTH * MAX_CAPTURE_HEIGHT * 2)
 
 static const struct camera_model {
 	const char *label;
 	const char *id;
 	const char *rotation;
+	unsigned int capture_width;
+	unsigned int capture_height;
 } cameras[] = {
-	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a", "90l" },
-	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10", "90l" },
-	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37", "90l" },
-	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10", "90r" },
+	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a", "90l", 1640, 1232 },
+	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10", "90l", 1640, 1232 },
+	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37", "90l", 1280, 960 },
+	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10", "90r", 1640, 1232 },
 };
 
 struct camera {
@@ -51,7 +50,7 @@ struct camera {
 	GstElement *pipeline;
 	GstBus *bus;
 	atomic_bool received_frame;
-	uint8_t packed[FRAME_SIZE];
+	uint8_t packed[MAX_FRAME_SIZE];
 };
 
 static int xioctl(int fd, unsigned long request, void *arg)
@@ -63,31 +62,35 @@ static int xioctl(int fd, unsigned long request, void *arg)
 	return ret;
 }
 
-static bool publish(int fd, const uint8_t *frame)
+static bool publish(int fd, const uint8_t *frame, size_t frame_size)
 {
 	ssize_t n;
 
 	/* A write is one V4L2 frame. A remainder would become a second frame. */
 	do {
-		n = write(fd, frame, FRAME_SIZE);
+		n = write(fd, frame, frame_size);
 	} while (n < 0 && errno == EINTR);
-	if (n == FRAME_SIZE)
+	if (n == (ssize_t)frame_size)
 		return true;
-	if (n >= 0)
-		fprintf(stderr, "Short V4L2 frame: %zd of %d bytes\n", n, FRAME_SIZE);
-	else
+	if (n >= 0) {
+		fprintf(stderr, "Short V4L2 frame: %zd of %zu bytes", n, frame_size);
+		fputc(10, stderr);
+	} else {
 		perror("write V4L2 frame");
+	}
 	return false;
 }
 
 static bool publish_black(struct camera *cam)
 {
+	size_t frame_size = cam->model->capture_width * cam->model->capture_height * 2;
+
 	/* Studio-range YUYV: Y=16, Cb=Cr=128. */
-	for (size_t i = 0; i < FRAME_SIZE; i += 2) {
+	for (size_t i = 0; i < frame_size; i += 2) {
 		cam->packed[i] = 16;
 		cam->packed[i + 1] = 128;
 	}
-	return publish(cam->fd, cam->packed);
+	return publish(cam->fd, cam->packed, frame_size);
 }
 
 static bool setup_output(struct camera *cam)
@@ -95,6 +98,7 @@ static bool setup_output(struct camera *cam)
 	struct v4l2_capability cap = {0};
 	struct v4l2_format fmt = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
 	struct v4l2_pix_format *pix = &fmt.fmt.pix;
+	unsigned int width, height, row_size, frame_size;
 	struct v4l2_event_subscription sub = {
 		.type = CLIENT_USAGE, .flags = V4L2_EVENT_SUB_FL_SEND_INITIAL,
 	};
@@ -112,23 +116,28 @@ static bool setup_output(struct camera *cam)
 		fprintf(stderr, "Unrecognized camera output '%s' (%s)\n", cap.card, cap.driver);
 		return false;
 	}
-	pix->width = OUTPUT_WIDTH;
-	pix->height = OUTPUT_HEIGHT;
+	width = cam->model->capture_height;
+	height = cam->model->capture_width;
+	row_size = width * 2;
+	frame_size = row_size * height;
+	pix->width = width;
+	pix->height = height;
 	pix->pixelformat = V4L2_PIX_FMT_YUYV;
 	pix->field = V4L2_FIELD_NONE;
-	pix->bytesperline = ROW_SIZE;
-	pix->sizeimage = FRAME_SIZE;
+	pix->bytesperline = row_size;
+	pix->sizeimage = frame_size;
 	pix->colorspace = V4L2_COLORSPACE_SMPTE170M;
 	if (xioctl(cam->fd, VIDIOC_S_FMT, &fmt) < 0 ||
 	    xioctl(cam->fd, VIDIOC_G_FMT, &fmt) < 0) {
 		perror("configure V4L2 output");
 		return false;
 	}
-	if (pix->width != OUTPUT_WIDTH || pix->height != OUTPUT_HEIGHT ||
+	if (pix->width != width || pix->height != height ||
 	    pix->pixelformat != V4L2_PIX_FMT_YUYV ||
-	    pix->bytesperline != ROW_SIZE || pix->sizeimage != FRAME_SIZE) {
-		fprintf(stderr, "%s did not accept tightly packed %dx%d YUYV\n",
-			cap.card, OUTPUT_WIDTH, OUTPUT_HEIGHT);
+	    pix->bytesperline != row_size || pix->sizeimage != frame_size) {
+		fprintf(stderr, "%s did not accept tightly packed %ux%u YUYV",
+			cap.card, width, height);
+		fputc(10, stderr);
 		return false;
 	}
 	if (xioctl(cam->fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
@@ -167,6 +176,10 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 	GstMapInfo map;
 	gsize offset;
 	gint stride;
+	unsigned int width = cam->model->capture_height;
+	unsigned int height = cam->model->capture_width;
+	unsigned int row_size = width * 2;
+	unsigned int frame_size = row_size * height;
 	bool published = false;
 
 	if (!sample)
@@ -174,7 +187,7 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 	buffer = gst_sample_get_buffer(sample);
 	if (!buffer || !gst_video_info_from_caps(&info, gst_sample_get_caps(sample)) ||
 	    GST_VIDEO_INFO_FORMAT(&info) != GST_VIDEO_FORMAT_YUY2 ||
-	    info.width != OUTPUT_WIDTH || info.height != OUTPUT_HEIGHT)
+	    info.width != (gint)width || info.height != (gint)height)
 		return GST_FLOW_NOT_NEGOTIATED;
 	if (GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_CORRUPTED))
 		return GST_FLOW_OK;
@@ -183,16 +196,16 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 	stride = meta ? meta->stride[0] : info.stride[0];
 	if (!gst_buffer_map(buffer, &map, GST_MAP_READ))
 		return GST_FLOW_ERROR;
-	if (stride >= ROW_SIZE && offset <= map.size &&
-	    (guint64)stride * (OUTPUT_HEIGHT - 1) + ROW_SIZE <= map.size - offset) {
+	if (stride >= (gint)row_size && offset <= map.size &&
+	    (guint64)stride * (height - 1) + row_size <= map.size - offset) {
 		const uint8_t *frame = map.data + offset;
-		if (stride != ROW_SIZE) {
-			for (int y = 0; y < OUTPUT_HEIGHT; y++)
-				memcpy(cam->packed + y * ROW_SIZE,
-				       frame + (gsize)y * stride, ROW_SIZE);
+		if ((unsigned int)stride != row_size) {
+			for (unsigned int y = 0; y < height; y++)
+				memcpy(cam->packed + y * row_size,
+				       frame + (gsize)y * stride, row_size);
 			frame = cam->packed;
 		}
-		published = publish(cam->fd, frame);
+		published = publish(cam->fd, frame, frame_size);
 	} else {
 		fprintf(stderr, "Incomplete or unsupported YUY2 buffer layout\n");
 	}
@@ -209,10 +222,11 @@ static bool start_camera(struct camera *cam)
 
 	/* Publish portrait pixels for clients that do not read sensor rotation. */
 	g_autofree char *description = g_strdup_printf(
-		"libcamerasrc name=sensor ! video/x-raw,width=" G_STRINGIFY(CAPTURE_WIDTH)
-		",height=" G_STRINGIFY(CAPTURE_HEIGHT) " ! videoflip video-direction=%s ! "
+		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u ! "
+		"videoflip video-direction=%s ! "
 		"videoconvert ! video/x-raw,format=YUY2,colorimetry=bt601 ! "
 		"appsink name=out emit-signals=true sync=false max-buffers=1 drop=true",
+		cam->model->capture_width, cam->model->capture_height,
 		cam->model->rotation);
 	cam->pipeline = gst_parse_launch(description, &error);
 	if (error || !cam->pipeline) {
