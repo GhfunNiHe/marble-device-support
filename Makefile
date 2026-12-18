@@ -135,8 +135,6 @@ endif
 	install -m 644 modprobe/marble-wlan.conf $(DESTDIR)$(PREFIX)/lib/modprobe.d/
 	install -d $(DESTDIR)$(PREFIX)/lib/NetworkManager/system-connections
 	install -m 600 network-manager/ct-data.nmconnection $(DESTDIR)$(PREFIX)/lib/NetworkManager/system-connections/
-	install -d $(DESTDIR)$(PREFIX)/share/libcamera/ipa/simple
-	install -m 644 camera/imx355.yaml $(DESTDIR)$(PREFIX)/share/libcamera/ipa/simple/
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system/hexagonrpcd.service.d
 	install -m 644 systemd/debian/hexagonrpcd.service.d/60-marble.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/hexagonrpcd.service.d/
 	rm -rf $(DESTDIR)$(PREFIX)/lib/systemd/system/hexagonrpcd-sdsp.service.d
