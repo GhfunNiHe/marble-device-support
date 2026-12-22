@@ -39,7 +39,7 @@ static const struct camera_model {
 	unsigned int capture_height;
 } cameras[] = {
 	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a", "90l", 1640, 1232 },
-	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10", "90l", 1640, 1232 },
+	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10", "90r", 1640, 1232 },
 	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37", "90l", 1280, 960 },
 	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10", "90r", 1640, 1232 },
 };

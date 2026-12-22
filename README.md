@@ -125,7 +125,8 @@ uses ianchb's QSEECom object interface header and Qualcomm's MINK adaptor.
 ### Cameras
 
 Select a camera by name in a V4L2 or PipeWire application. The bridge outputs
-480×640 YUYV video for a phone held upright.
+portrait YUYV frames at 1232×1640 for the front, main and ultrawide cameras
+and 960×1280 for the macro camera.
 
 | Camera | Sensor | V4L2 device |
 | --- | --- | --- |
@@ -136,9 +137,10 @@ Select a camera by name in a V4L2 or PipeWire application. The bridge outputs
 
 The main camera requires a kernel that registers the OV64B40 sensor. On older
 kernels its reserved node stays output-only and desktop applications see the
-other three cameras. To align the portrait views, the bridge rotates the main
-sensor's image 90° clockwise and the other three sensors' images 90°
-counterclockwise.
+other three cameras. The bridge rotates the main and front images 90°
+clockwise and the ultrawide and macro images 90° counterclockwise.
+For an upright front view, pair this bridge with the S5K3P9 driver that
+outputs unflipped GRBG frames (linux-xiaomi-marble 7.3.9+marble4 or later).
 
 On Debian, `linux-xiaomi-marble` includes the v4l2loopback module and
 `marble-device-support` depends on the required GStreamer plugins.
