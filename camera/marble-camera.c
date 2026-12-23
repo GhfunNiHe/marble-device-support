@@ -27,8 +27,8 @@
 
 /* v4l2loopback 0.15.4 queues the current capture state in u.data[0..3]. */
 #define CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08e00000 + 1)
-#define MAX_CAPTURE_WIDTH 1640
-#define MAX_CAPTURE_HEIGHT 1232
+#define MAX_CAPTURE_WIDTH 4616
+#define MAX_CAPTURE_HEIGHT 3472
 #define MAX_FRAME_SIZE (MAX_CAPTURE_WIDTH * MAX_CAPTURE_HEIGHT * 2)
 
 static const struct camera_model {
@@ -38,10 +38,10 @@ static const struct camera_model {
 	unsigned int capture_width;
 	unsigned int capture_height;
 } cameras[] = {
-	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a", "90l", 1640, 1232 },
-	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10", "90r", 1640, 1232 },
-	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37", "90l", 1280, 960 },
-	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10", "90r", 1640, 1232 },
+	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a", "90l", 3272, 2464 },
+	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10", "90r", 2296, 1728 },
+	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37", "90l", 1592, 1200 },
+	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10", "90r", 4616, 3472 },
 };
 
 struct camera {

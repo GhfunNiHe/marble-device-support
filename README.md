@@ -61,14 +61,14 @@ sudo systemctl enable marble-compositor-boost.service
 
 ### Cameras
 
-V4L2/PipeWire apps can select cameras by name. The bridge outputs portrait YUYV frames at `1232×1640` (front, main, ultrawide) and `960×1280` (macro).
+The V4L2 bridge publishes one fixed portrait output mode per camera. Each size below is the largest libcamera viewfinder mode that completed a sustained capture test on Marble with kernel `7.3.9+marble4` and libcamera `0.8.0-4+marble7`. V4L2 applications use the bridge's active format. The native PipeWire/libcamera nodes negotiate their own formats.
 
-| Camera | Sensor | V4L2 device |
-| --- | --- | --- |
-| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` |
-| Marble Front | Samsung S5K3P9 | `/dev/video41` |
-| Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` |
-| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` |
+| Camera | Sensor | V4L2 device | Maximum output | Sustained rate |
+| --- | --- | --- | --- | --- |
+| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | 2464×3272 | about 21 fps |
+| Marble Front | Samsung S5K3P9 | `/dev/video41` | 1728×2296 | about 30 fps |
+| Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 1200×1592 | about 30 fps |
+| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 3472×4616 | about 9 fps |
 
 * Main and front frames are rotated 90° clockwise; ultrawide and macro are rotated 90° counterclockwise.
 * The rear main camera requires a kernel with OV64B40 enabled (otherwise `/dev/video43` stays output-only).

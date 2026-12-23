@@ -1,3 +1,10 @@
+marble-device-support (1.0.0-44) UNRELEASED; urgency=medium
+
+  * Publish each camera's largest tested libcamera viewfinder mode through its
+    fixed-format V4L2 bridge and validate 30-frame capture at every output size.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Wed, 23 Dec 2026 11:00:00 +0800
+
 marble-device-support (1.0.0-43) UNRELEASED; urgency=medium
 
   * Rotate the S5K3P9 image clockwise on /dev/video41 to match the portrait
