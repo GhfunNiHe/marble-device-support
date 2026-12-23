@@ -1,7 +1,6 @@
 [Unit]
 Description=Marble camera screen orientation
 PartOf=graphical-session.target
-ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
 RuntimeDirectory=marble-camera
