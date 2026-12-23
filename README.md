@@ -5,11 +5,11 @@ Distribution-agnostic hardware support layer for the **Xiaomi Poco F5 / Redmi No
 ## Contents
 
 * **ALSA UCM2 & WirePlumber**: Stereo speakers, WCD9385 3.5 mm headphones/headset, internal stereo microphones, and voice call routing with automatic profile/port selection.
-* **Camera bridge**: On-demand libcamera-to-V4L2 loopback service (`marble-camera`) and WirePlumber rules for desktop apps.
+* **Camera bridge**: One system service supervises four on-demand libcamera-to-V4L2 loopback bridges, with Wayland screen-orientation tracking and WirePlumber rules for desktop apps.
 * **udev rules**:
   * `60-marble-storage.rules`: UFS scheduler tuning.
   * `61-marble-gpu.rules`: Adreno 725 autosuspend delay and devfreq floor.
-  * `72-marble-camera.rules`: Triggers `marble-camera@` instances when camera nodes appear.
+  * `camera/udev/72-marble-camera.rules`: Loads the loopbacks and starts the shared camera service when a sensor appears.
   * `80-marble-bluetooth.rules`: Triggers `marble-bt-addr@` to configure the onboard WCN6855 Bluetooth address from the modem.
   * `81-libssc-xiaomi-marble.rules`: Accelerometer mount matrix for SSC sensors.
   * `90-iio-sensor-proxy-ssc-accel-proximity.rules`: Enables SSC accelerometer and proximity sensors in `iio-sensor-proxy`.
@@ -31,7 +31,7 @@ Distribution-agnostic hardware support layer for the **Xiaomi Poco F5 / Redmi No
 
 ## Building and Installation
 
-Requires `gstreamer-app-1.0` and `gstreamer-video-1.0` development headers.
+Requires the GStreamer app/video, systemd, and Wayland client development headers.
 
 ```bash
 make
@@ -53,6 +53,7 @@ sudo systemctl enable marble-panel-on.service
 sudo systemctl enable marble-hardware-tuning.service
 sudo systemctl enable marble-touchboost.service
 sudo systemctl enable marble-compositor-boost.service
+systemctl --user enable --now marble-camera-rotation.service
 ```
 
 `marble-panel-on.service` is required when booting without an initramfs; the `msm` DRM driver leaves the panel black until it goes through a disable/enable cycle before the display manager starts.
@@ -61,7 +62,7 @@ sudo systemctl enable marble-compositor-boost.service
 
 ### Cameras
 
-The V4L2 bridge publishes one fixed portrait output mode per camera. Each size below is the largest libcamera viewfinder mode that completed a sustained capture test on Marble with kernel `7.3.9+marble4` and libcamera `0.8.0-4+marble7`. V4L2 applications use the bridge's active format. The native PipeWire/libcamera nodes negotiate their own formats.
+The V4L2 bridge publishes one fixed output mode per camera, using portrait dimensions by default. Each size below is the largest libcamera viewfinder mode that completed a sustained capture test on Marble with kernel `7.3.9+marble4` and libcamera `0.8.0-4+marble7`. V4L2 applications use the bridge's active format. The native libcamera API negotiates its own formats.
 
 | Camera | Sensor | V4L2 device | Maximum output | Sustained rate |
 | --- | --- | --- | --- | --- |
@@ -70,10 +71,13 @@ The V4L2 bridge publishes one fixed portrait output mode per camera. Each size b
 | Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 1200×1592 | about 30 fps |
 | Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 3472×4616 | about 9 fps |
 
-* Main and front frames are rotated 90° clockwise; ultrawide and macro are rotated 90° counterclockwise.
+* In a Wayland session, the four processed cameras follow the built-in display orientation. The fixed V4L2 frame size remains unchanged, so landscape frames are aspect-preserving letterboxed. Without an active Wayland session, outputs use their normal portrait orientation.
+* To keep a portrait view while the display is rotated, stop `marble-camera-rotation.service` in the user systemd manager. Start it again to resume screen-following.
+* WirePlumber publishes the processed loopbacks and hides the unadjusted libcamera nodes from desktop camera pickers. Direct `cam` and `qcam` access remains available after closing applications that use the loopbacks.
 * The rear main camera requires a kernel with OV64B40 enabled (otherwise `/dev/video43` stays output-only).
 * For an upright front camera, pair this bridge with the unflipped GRBG S5K3P9 driver (`linux-xiaomi-marble` `7.3.9+marble4` or later).
-* Services start on demand via udev and release each sensor when capture ends. For direct libcamera access (`qcam` / `cam`), close any app using the camera first.
+* udev starts `marble-camera.service`. One multi-call executable runs the supervisor, one worker per registered camera, and the Wayland user service. Each worker releases its sensor when the last reader disconnects.
+* Applications that use libcamera directly, including Plasma Camera 26.08.2, handle their own rotation.
 * On Debian, `linux-xiaomi-marble` ships `v4l2loopback` and `marble-device-support` pulls in the required GStreamer plugins.
 
 Credits: LazyBonesLZY (front/macro sensor ports), dianqk ([OV64B40 patches](https://github.com/dianqk/nixos-android-devices/blob/17f4a785e2737d4635d2bf55369e519a635bde49/pkgs/linux-kernel/sm7475/marble/PATCHES.md#cameras)), and bluseliu50 / yzddmr6 for the on-demand V4L2 bridge design (see [camera/COPYING](camera/COPYING)).

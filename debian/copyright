@@ -18,8 +18,12 @@ Comment: Adapted from Halhadus/marble-call-audio, commit
  8016413cda4f8acf340754ce3d09251fa37e12da.
 
 Files: camera/marble-camera.c
-       modprobe/marble-camera.conf
-       wireplumber/50-marble-camera.conf
+       camera/marble-camera.h
+       camera/marble-camera-rotation.c
+       camera/marble-camera-multicall.c
+       camera/modprobe/v4l2loopback.conf
+       camera/udev/72-marble-camera.rules
+       camera/wireplumber/50-marble-camera.conf
 Copyright: 2026 bluseliu50 and piano mainline contributors
 License: MIT
 Comment: The bridge follows bluseliu50's piano-camerad client notifications.

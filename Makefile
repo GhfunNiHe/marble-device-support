@@ -17,6 +17,7 @@ FPC_SRC = fingerprint/fpcmar-sensor.c fingerprint/marble_touch.c fingerprint/mar
 IMS_PACKAGES = qmi-glib qrtr-glib gio-2.0 glib-2.0
 
 BIN = marble-touchboost marble-camera
+CAMERA_PACKAGES = gstreamer-app-1.0 gstreamer-video-1.0 libsystemd wayland-client
 ifeq ($(WITH_IMS),1)
 BIN += marble-imsctl
 endif
@@ -43,9 +44,9 @@ endif
 marble-touchboost: src/marble-touchboost.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
-marble-camera: camera/marble-camera.c
-	$(CC) $(CPPFLAGS) $(CFLAGS) $$($(PKG_CONFIG) --cflags gstreamer-app-1.0 gstreamer-video-1.0) \
-		$(LDFLAGS) -o $@ $< $$($(PKG_CONFIG) --libs gstreamer-app-1.0 gstreamer-video-1.0)
+marble-camera: camera/marble-camera.c camera/marble-camera-rotation.c camera/marble-camera-multicall.c camera/marble-camera.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $$($(PKG_CONFIG) --cflags $(CAMERA_PACKAGES)) \
+		$(LDFLAGS) -o $@ $(filter %.c,$^) $$($(PKG_CONFIG) --libs $(CAMERA_PACKAGES))
 
 marble-imsctl: src/marble-imsctl.c
 	$(PKG_CONFIG) --atleast-version=1.39.1 qmi-glib
@@ -54,20 +55,22 @@ marble-imsctl: src/marble-imsctl.c
 		$(LDFLAGS) -o $@ $< $$($(PKG_CONFIG) --libs $(IMS_PACKAGES))
 
 clean:
-	rm -f marble-touchboost marble-imsctl marble-camera marble-fpc-sensor
+	rm -f marble-touchboost marble-imsctl marble-camera marble-camera-manager marble-camera-rotation marble-fpc-sensor
 
 install: all
 	# Binary and helper scripts
 	install -d $(DESTDIR)$(PREFIX)/libexec
 	install -m 755 $(BIN) $(DESTDIR)$(PREFIX)/libexec/
+	ln -sfn marble-camera $(DESTDIR)$(PREFIX)/libexec/marble-camera-manager
+	ln -sfn marble-camera $(DESTDIR)$(PREFIX)/libexec/marble-camera-rotation
 	install -m 755 scripts/marble-hardware-tuning.sh $(DESTDIR)$(PREFIX)/libexec/marble-hardware-tuning.sh
 	install -m 755 scripts/marble-panel-on.sh $(DESTDIR)$(PREFIX)/libexec/marble-panel-on
 	install -m 755 scripts/marble-compositor-boost.sh $(DESTDIR)$(PREFIX)/libexec/marble-compositor-boost
 	install -m 755 scripts/marble-helper $(DESTDIR)$(PREFIX)/libexec/marble-helper
 
 	# Camera module options and desktop integration
-	install -D -m 644 modprobe/marble-camera.conf $(DESTDIR)$(PREFIX)/lib/modprobe.d/marble-camera.conf
-	install -D -m 644 wireplumber/50-marble-camera.conf $(DESTDIR)$(PREFIX)/share/wireplumber/wireplumber.conf.d/50-marble-camera.conf
+	install -D -m 644 camera/modprobe/v4l2loopback.conf $(DESTDIR)$(PREFIX)/lib/modprobe.d/marble-camera.conf
+	install -D -m 644 camera/wireplumber/50-marble-camera.conf $(DESTDIR)$(PREFIX)/share/wireplumber/wireplumber.conf.d/50-marble-camera.conf
 	install -D -m 644 camera/COPYING $(DESTDIR)$(PREFIX)/share/doc/marble-device-support/camera-COPYING
 
 	# Load the WCD9385 codec and QRTR transport before audio/ModemManager start.
@@ -92,15 +95,14 @@ endif
 	install -d $(DESTDIR)$(PREFIX)/lib/udev/rules.d
 	install -m 644 udev/60-marble-storage.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/61-marble-gpu.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
-	install -m 644 udev/72-marble-camera.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
+	install -m 644 camera/udev/72-marble-camera.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/81-libssc-xiaomi-marble.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/90-iio-sensor-proxy-ssc-accel-proximity.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 	install -m 644 udev/90-marble-internal-storage.rules $(DESTDIR)$(PREFIX)/lib/udev/rules.d/
 
 	# systemd units
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/system
-	install -m 644 systemd/marble-camera@.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
-	install -D -m 644 systemd/marble-camera@video43.service.d/10-sensor.conf $(DESTDIR)$(PREFIX)/lib/systemd/system/marble-camera@video43.service.d/10-sensor.conf
+	install -m 644 camera/systemd/marble-camera.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-hardware-tuning.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-touchboost.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 	install -m 644 systemd/marble-panel-on.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
@@ -108,6 +110,9 @@ endif
 ifeq ($(WITH_IMS),1)
 	install -m 644 systemd/marble-ims-enable.service $(DESTDIR)$(PREFIX)/lib/systemd/system/
 endif
+
+	install -d $(DESTDIR)$(PREFIX)/lib/systemd/user
+	install -m 644 camera/systemd/marble-camera-rotation.service $(DESTDIR)$(PREFIX)/lib/systemd/user/
 
 	# systemd drop-ins
 	install -D -m 644 systemd/sleep.conf.d/30-marble.conf $(DESTDIR)$(PREFIX)/lib/systemd/sleep.conf.d/30-marble.conf

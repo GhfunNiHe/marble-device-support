@@ -18,39 +18,48 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/signalfd.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/un.h>
+#include <systemd/sd-login.h>
 #include <unistd.h>
 
 #include <gst/app/gstappsink.h>
 #include <gst/video/video.h>
 
+#include "marble-camera.h"
+
 /* v4l2loopback 0.15.4 queues the current capture state in u.data[0..3]. */
 #define CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08e00000 + 1)
-#define MAX_CAPTURE_WIDTH 4616
-#define MAX_CAPTURE_HEIGHT 3472
-#define MAX_FRAME_SIZE (MAX_CAPTURE_WIDTH * MAX_CAPTURE_HEIGHT * 2)
 
 static const struct camera_model {
 	const char *label;
 	const char *id;
-	const char *rotation;
+	GstVideoOrientationMethod portrait;
 	unsigned int capture_width;
 	unsigned int capture_height;
+	bool front;
 } cameras[] = {
-	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a", "90l", 3272, 2464 },
-	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10", "90r", 2296, 1728 },
-	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37", "90l", 1592, 1200 },
-	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10", "90r", 4616, 3472 },
+	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a",
+	  GST_VIDEO_ORIENTATION_90L, 3272, 2464, false },
+	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10",
+	  GST_VIDEO_ORIENTATION_90R, 2296, 1728, true },
+	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37",
+	  GST_VIDEO_ORIENTATION_90L, 1592, 1200, false },
+	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10",
+	  GST_VIDEO_ORIENTATION_90R, 4616, 3472, false },
 };
 
 struct camera {
 	const struct camera_model *model;
 	int fd;
 	GstElement *pipeline;
+	GstElement *flip;
+	uint8_t transform;
 	GstBus *bus;
 	atomic_bool received_frame;
-	uint8_t packed[MAX_FRAME_SIZE];
+	uint8_t *packed;
 };
 
 static int xioctl(int fd, unsigned long request, void *arg)
@@ -144,6 +153,7 @@ static bool setup_output(struct camera *cam)
 		perror("subscribe to v4l2loopback capture usage");
 		return false;
 	}
+	cam->packed = g_malloc(frame_size);
 	return publish_black(cam);
 }
 
@@ -215,25 +225,38 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 	return published ? GST_FLOW_OK : GST_FLOW_ERROR;
 }
 
+static void set_transform(struct camera *cam, uint8_t transform)
+{
+	/* The front lens sees the same physical turn from the opposite side. */
+	unsigned int turn = cam->model->front ? 4 - transform : transform;
+	GstVideoOrientationMethod direction = (cam->model->portrait + turn) % 4;
+
+	cam->transform = transform;
+	if (cam->flip)
+		g_object_set(cam->flip, "video-direction", direction, NULL);
+}
+
 static bool start_camera(struct camera *cam)
 {
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GstElement) source = NULL, sink = NULL;
 
-	/* Publish portrait pixels for clients that do not read sensor rotation. */
+	/* Loopback clients keep their negotiated frame size across display turns. */
 	g_autofree char *description = g_strdup_printf(
-		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u ! "
-		"videoflip video-direction=%s ! "
-		"videoconvert ! video/x-raw,format=YUY2,colorimetry=bt601 ! "
+		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
+		"videoflip name=rotate ! videoscale add-borders=true ! videoconvert ! "
+		"video/x-raw,format=YUY2,colorimetry=bt601,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
 		"appsink name=out emit-signals=true sync=false max-buffers=1 drop=true",
 		cam->model->capture_width, cam->model->capture_height,
-		cam->model->rotation);
+		cam->model->capture_height, cam->model->capture_width);
 	cam->pipeline = gst_parse_launch(description, &error);
 	if (error || !cam->pipeline) {
 		fprintf(stderr, "Create camera pipeline: %s\n", error ? error->message : "failed");
 		return false;
 	}
 	source = gst_bin_get_by_name(GST_BIN(cam->pipeline), "sensor");
+	cam->flip = gst_bin_get_by_name(GST_BIN(cam->pipeline), "rotate");
+	set_transform(cam, cam->transform);
 	sink = gst_bin_get_by_name(GST_BIN(cam->pipeline), "out");
 	g_object_set(source, "camera-name", cam->model->id, NULL);
 	g_signal_connect(sink, "new-sample", G_CALLBACK(new_sample), cam);
@@ -269,6 +292,7 @@ static void stop_camera(struct camera *cam)
 		gst_clear_object(&cam->pipeline);
 	}
 	gst_clear_object(&cam->bus);
+	gst_clear_object(&cam->flip);
 }
 
 static bool read_usage(int fd, bool *active)
@@ -289,8 +313,72 @@ static bool read_usage(int fd, bool *active)
 	return false;
 }
 
+struct rotation {
+	int fd;
+	uid_t uid;
+	bool received;
+	gint64 next_check;
+};
+
+static void disconnect_rotation(struct rotation *rotation, struct camera *cam)
+{
+	if (rotation->fd >= 0)
+		close(rotation->fd);
+	rotation->fd = -1;
+	set_transform(cam, 0);
+}
+
+static void check_session(struct rotation *rotation, struct camera *cam)
+{
+	struct sockaddr_un address = { .sun_family = AF_UNIX };
+	struct ucred peer;
+	socklen_t size = sizeof(peer);
+	uid_t uid;
+	int fd;
+
+	/* Check for seat changes even if the previous desktop stays logged in. */
+	rotation->next_check = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+	if (sd_seat_get_active("seat0", NULL, &uid) < 0) {
+		disconnect_rotation(rotation, cam);
+		return;
+	}
+	/* Reconnect if the helper never sent the initial orientation. */
+	if (rotation->fd >= 0 && rotation->uid == uid && rotation->received)
+		return;
+	disconnect_rotation(rotation, cam);
+	snprintf(address.sun_path, sizeof(address.sun_path),
+		 "/run/user/%u/" ROTATION_SOCKET, uid);
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return;
+	if (connect(fd, (struct sockaddr *)&address, sizeof(address)) < 0 ||
+	    getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) < 0 || peer.uid != uid) {
+		close(fd);
+		return;
+	}
+	rotation->fd = fd;
+	rotation->uid = uid;
+	rotation->received = false;
+}
+
+static void read_rotation(struct rotation *rotation, struct camera *cam)
+{
+	uint8_t turns[32];
+	ssize_t count = read(rotation->fd, turns, sizeof(turns));
+
+	if (count < 0 && (errno == EINTR || errno == EAGAIN))
+		return;
+	if (count <= 0 || turns[count - 1] > 3) {
+		disconnect_rotation(rotation, cam);
+		return;
+	}
+	rotation->received = true;
+	set_transform(cam, turns[count - 1]);
+}
+
 static int run(struct camera *cam, int signal_fd)
 {
+	struct rotation rotation = { .fd = -1 };
 	bool active = false;
 	int backoff = 1;
 	gint64 wake = 0;
@@ -300,6 +388,8 @@ static int run(struct camera *cam, int signal_fd)
 		gint64 now = g_get_monotonic_time();
 		bool failed = false;
 
+		if (active && now >= rotation.next_check)
+			check_session(&rotation, cam);
 		if (active && now >= wake) {
 			if (!cam->pipeline) {
 				failed = !start_camera(cam);
@@ -326,8 +416,10 @@ static int run(struct camera *cam, int signal_fd)
 			{ .fd = cam->fd, .events = POLLPRI },
 			{ .fd = signal_fd, .events = POLLIN },
 			{ .fd = bus_fd.fd, .events = POLLIN },
+			{ .fd = rotation.fd, .events = POLLIN },
 		};
-		int timeout = active ? MAX(0, wake - g_get_monotonic_time() + 999) / 1000 : -1;
+		gint64 deadline = MIN(wake, rotation.next_check);
+		int timeout = active ? MAX(0, deadline - g_get_monotonic_time() + 999) / 1000 : -1;
 		if (poll(fds, G_N_ELEMENTS(fds), timeout) < 0) {
 			if (errno == EINTR)
 				continue;
@@ -340,23 +432,31 @@ static int run(struct camera *cam, int signal_fd)
 			fprintf(stderr, "V4L2 output disconnected\n");
 			return 1;
 		}
+		if (fds[3].revents) {
+			read_rotation(&rotation, cam);
+			if (!cam->pipeline && backoff == 1)
+				wake = 0;
+		}
 		if (fds[0].revents & POLLPRI) {
 			bool was_active = active;
 			if (!read_usage(cam->fd, &active))
 				return 1;
 			if (was_active && !active) {
 				stop_camera(cam);
+				disconnect_rotation(&rotation, cam);
 				if (!publish_black(cam))
 					return 1;
 				backoff = 1;
 			} else if (!was_active && active) {
-				wake = 0;
+				check_session(&rotation, cam);
+				/* Bound initial orientation lookup so a stalled session cannot block capture. */
+				wake = rotation.fd >= 0 ? g_get_monotonic_time() + 250000 : 0;
 			}
 		}
 	}
 }
 
-int main(int argc, char **argv)
+int marble_camera_main(int argc, char **argv)
 {
 	static struct camera cam;
 	sigset_t signals;
@@ -389,6 +489,7 @@ int main(int argc, char **argv)
 			stop_camera(&cam);
 		}
 		close(cam.fd);
+		g_free(cam.packed);
 	}
 	close(signal_fd);
 	return result;

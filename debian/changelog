@@ -1,3 +1,21 @@
+marble-device-support (1.0.0-46) UNRELEASED; urgency=medium
+
+  * Consolidate the four camera bridge units into one supervisor and run one
+    Wayland orientation service with its own per-user socket.
+  * Install one multi-call camera binary and group its service units, udev
+    rules and desktop policy under camera/.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Wed, 23 Dec 2026 16:30:00 +0800
+
+marble-device-support (1.0.0-45) UNRELEASED; urgency=medium
+
+  * Follow the Wayland panel rotation while a camera is in use. Preserve the
+    negotiated V4L2 frame size and the image aspect ratio across rotations.
+  * Publish the four corrected loopbacks through WirePlumber with their lens
+    facing and keep direct libcamera access available.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Wed, 23 Dec 2026 12:30:00 +0800
+
 marble-device-support (1.0.0-44) UNRELEASED; urgency=medium
 
   * Publish each camera's largest tested libcamera viewfinder mode through its

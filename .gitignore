@@ -1,6 +1,8 @@
 marble-touchboost
 marble-imsctl
 marble-camera
+marble-camera-manager
+marble-camera-rotation
 marble-fpc-sensor
 *.o
 *~

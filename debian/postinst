@@ -25,4 +25,24 @@ if [ "$1" = configure ]; then
     rm -f "$root/etc/systemd/system/timers.target.wants/marble-modem-recover.timer"
 fi
 
+# Release the old producers before debhelper restarts the shared service.
+if [ "$1" = configure ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt '1.0.0-46~' &&
+    [ -z "$DPKG_ROOT" ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop 'marble-camera@video4[0-3].service' || true
+    deb-systemd-invoke --user stop marble-camera-rotation.socket \
+        'marble-camera-rotation@*.service' 2>/dev/null || true
+fi
+
 #DEBHELPER#
+
+if [ "$1" = configure ] && [ -z "$DPKG_ROOT" ] && [ -d /run/systemd/system ]; then
+    # A static udev unit needs an initial start for already-present devices.
+    for device in /dev/video4[0-3]; do
+        [ -c "$device" ] || continue
+        systemctl start marble-camera.service || true
+        break
+    done
+    # Compat 13 enables user units but does not refresh active sessions.
+    deb-systemd-invoke --user daemon-reload || true
+    deb-systemd-invoke --user restart marble-camera-rotation.service || true
+fi

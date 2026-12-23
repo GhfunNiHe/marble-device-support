@@ -11,6 +11,8 @@ Build-Depends:
  libqrtr-glib-dev,
  libglib2.0-dev,
  libgstreamer-plugins-base1.0-dev,
+ libsystemd-dev,
+ libwayland-dev,
 Standards-Version: 4.6.2
 Homepage: https://github.com/GhfunNiHe/marble-device-support
 Vcs-Git: https://github.com/GhfunNiHe/marble-device-support.git
@@ -42,7 +44,7 @@ Description: Hardware support layer for Xiaomi Poco F5 (marble)
   * ALSA UCM2 audio profiles (AW88263S speakers, WCD9385 microphones)
   * WirePlumber rule enabling automatic HiFi profile selection on the
     marble sound card
-  * on-demand portrait camera capture for V4L2 and PipeWire applications
+  * on-demand, screen-oriented camera capture for V4L2 and PipeWire applications
   * udev rules (UFS scheduler, GPU devfreq floor, SSC sensor tagging)
   * systemd services: marble-touchboost, marble-compositor-boost,
     marble-hardware-tuning, marble-panel-on, marble-mac-restore (stages the

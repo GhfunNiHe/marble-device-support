@@ -1,0 +1,7 @@
+[Unit]
+Description=Marble camera bridges
+
+[Service]
+ExecStart=/usr/libexec/marble-camera-manager
+Restart=on-failure
+RestartSec=3
