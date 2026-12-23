@@ -1,3 +1,10 @@
+marble-device-support (1.0.0-48) UNRELEASED; urgency=medium
+
+  * Document the tested main-camera bridge throughput, direct sensor modes and
+    current autofocus verification status.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Thu, 24 Dec 2026 00:10:00 +0800
+
 marble-device-support (1.0.0-47) UNRELEASED; urgency=medium
 
   * Restart the Wayland camera orientation monitor after the compositor

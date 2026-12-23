@@ -62,22 +62,28 @@ systemctl --user enable --now marble-camera-rotation.service
 
 ### Cameras
 
-The V4L2 bridge publishes one fixed output mode per camera, using portrait dimensions by default. Each size below is the largest libcamera viewfinder mode that completed a sustained capture test on Marble with kernel `7.3.9+marble4` and libcamera `0.8.0-4+marble7`. V4L2 applications use the bridge's active format. The native libcamera API negotiates its own formats.
+The V4L2 bridge publishes one fixed portrait output mode per camera. The three non-main-camera rows use the sustained capture tests from kernel `7.3.9+marble4` and libcamera `0.8.0-4+marble7`. The main-camera bridge row was retested with kernel `7.3.9+marble5` and libcamera `0.8.0-4+marble8`.
 
 | Camera | Sensor | V4L2 device | Maximum output | Sustained rate |
 | --- | --- | --- | --- | --- |
 | Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | 2464×3272 | about 21 fps |
 | Marble Front | Samsung S5K3P9 | `/dev/video41` | 1728×2296 | about 30 fps |
 | Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 1200×1592 | about 30 fps |
-| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 3472×4616 | about 9 fps |
+| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 3472×4616 | 9.1 fps over 90 frames |
+
+The fixed main-camera loopback retains its `3472×4616` format and advertises a 30 fps interval. A consumer request for `1080×1920` leaves that format unchanged. The measured bridge throughput was 9.1 fps.
+
+Direct libcamera capture exposes two tested OV64B40 sensor modes. The highest tested mode is `4624×3472` RAW10 at 30.08 fps. The `1920×1080` RAW10 mode delivered 59.998 fps. Software ISP output measured 20.75 fps and 56.6 fps respectively. The driver currently exposes the binned 16-megapixel mode as its highest resolution. The sensor's full pixel-array mode is outside the current driver mode table.
+
+The GT9764 lens is exposed through V4L2 `focus_absolute`, and libcamera 0.8.0+marble8 exposes continuous and single-shot autofocus controls for the main camera. A real autofocus scan moved DAC positions 306 through 434 and returned to 370. Its contrast measurements stayed within 5 percent, so that run ended in `AfStateFailed` and did not confirm optical focus. A high-contrast target is required to verify the focal range and near/far sharpness.
 
 * In a Wayland session, the four processed cameras follow the built-in display orientation. The fixed V4L2 frame size remains unchanged, so landscape frames are aspect-preserving letterboxed. Without an active Wayland session, outputs use their normal portrait orientation.
-* To keep a portrait view while the display is rotated, stop `marble-camera-rotation.service` in the user systemd manager. Start it again to resume screen-following.
+* To keep a portrait view while the display is rotated, stop `marble-camera-rotation.service` in the user systemd manager. Start it again to resume screen-following. The service restarts after a Wayland compositor disconnects.
 * WirePlumber publishes the processed loopbacks and hides the unadjusted libcamera nodes from desktop camera pickers. Direct `cam` and `qcam` access remains available after closing applications that use the loopbacks.
 * The rear main camera requires a kernel with OV64B40 enabled (otherwise `/dev/video43` stays output-only).
 * For an upright front camera, pair this bridge with the unflipped GRBG S5K3P9 driver (`linux-xiaomi-marble` `7.3.9+marble4` or later).
 * udev starts `marble-camera.service`. One multi-call executable runs the supervisor, one worker per registered camera, and the Wayland user service. Each worker releases its sensor when the last reader disconnects.
-* Applications that use libcamera directly, including Plasma Camera 26.08.2, handle their own rotation.
+* The orientation service adjusts the processed V4L2 loopbacks. Direct libcamera applications such as Plasma Camera 26.08.2 bypass that service, so their displayed orientation depends on the application. Plasma Camera opened the main camera and processed preview frames during the device test. Its rendered orientation was not visually checked.
 * On Debian, `linux-xiaomi-marble` ships `v4l2loopback` and `marble-device-support` pulls in the required GStreamer plugins.
 
 Credits: LazyBonesLZY (front/macro sensor ports), dianqk ([OV64B40 patches](https://github.com/dianqk/nixos-android-devices/blob/17f4a785e2737d4635d2bf55369e519a635bde49/pkgs/linux-kernel/sm7475/marble/PATCHES.md#cameras)), and bluseliu50 / yzddmr6 for the on-demand V4L2 bridge design (see [camera/COPYING](camera/COPYING)).
