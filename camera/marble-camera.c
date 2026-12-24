@@ -223,6 +223,8 @@ static bool setup_output(struct camera *cam, unsigned int width, unsigned int he
 		return false;
 	}
 	cam->packed = g_realloc(cam->packed, pix->sizeimage);
+	/* Prime exclusive_caps only once. Marble readers wait for the next
+	 * write, so an idle frame at shutdown can reach a new reader. */
 	return publish_black(cam);
 }
 
@@ -340,10 +342,11 @@ static bool start_camera(struct camera *cam)
 	const char *rate = "";
 
 	/* Some sensors still deliver 60 frames/s with 30/1 source caps.
-	 * Drop excess frames before rotation and never synthesize frames. */
+	 * Start pacing at the first frame to avoid catching up after sensor startup. */
 	if (cam->max_fps == 60)
 		rate = cam->stream_fps == 60 ? ",framerate=60/1" :
-			" ! videorate drop-only=true max-rate=30 ! video/x-raw,framerate=30/1";
+			" ! videorate drop-only=true max-rate=30 skip-to-first=true"
+			" ! video/x-raw,framerate=30/1";
 
 	/* Loopback clients keep their negotiated frame size across display turns. */
 	g_autofree char *description = g_strdup_printf(
@@ -598,8 +601,6 @@ static int run(struct camera *cam, int signal_fd)
 			if (was_active && (!active || previous_fps != cam->stream_fps)) {
 				stop_camera(cam);
 				next_resize = 0;
-				if (!active && !publish_black(cam))
-					return 1;
 				backoff = 1;
 			}
 			if (active && (!was_active || previous_fps != cam->stream_fps)) {

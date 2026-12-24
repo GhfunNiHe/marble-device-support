@@ -1,3 +1,12 @@
+marble-device-support (1.0.0-53) UNRELEASED; urgency=medium
+
+  * Prime each camera output only at setup. Avoid sending an idle black
+    frame to a client reopening the camera during a frame rate switch.
+  * Pace 30 fps capture from the first sensor frame to prevent a 60 fps
+    burst while the rate limiter catches up with camera startup time.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Thu, 24 Dec 2026 22:29:00 +0800
+
 marble-device-support (1.0.0-52) UNRELEASED; urgency=medium
 
   * Prefer 60 fps at 1080p on the rear main and ultrawide cameras. With
