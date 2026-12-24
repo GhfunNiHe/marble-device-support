@@ -71,7 +71,15 @@ The V4L2 bridge publishes one fixed portrait output mode per camera. The three n
 | Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 1200×1592 | about 30 fps |
 | Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 3472×4616 | 9.1 fps over 90 frames |
 
-The fixed main-camera loopback retains its `3472×4616` format and advertises a 30 fps interval. A consumer request for `1080×1920` leaves that format unchanged. The measured bridge throughput was 9.1 fps.
+The main camera defaults to `3472×4616` YUYV and advertises a 30 fps interval. A consumer request for a smaller format leaves the selected mode unchanged. The default mode delivered about 9.1 fps through PipeWire on Marble.
+
+The OV64B40 high-rate mode uses the same `/dev/video43` node. It outputs `1080×1912` YUYV after rotation and ISP cropping. It advertises 60 fps and delivered 40.1 fps through PipeWire in the device test. It requires the kernel OV64B40 1080p60 mode and `libcamerasrc` with `sensor-config` support.
+
+1. Close camera clients. Open `sudo systemctl edit marble-camera.service` and add `Environment=MARBLE_MAIN_CAMERA_MODE=1080p60` under `[Service]`.
+2. Stop WirePlumber with `systemctl --user stop wireplumber`, then restart the bridge with `sudo systemctl restart marble-camera.service`.
+3. After `v4l2-ctl -d /dev/video43 --get-fmt-video` reports `1080×1912`, run `systemctl --user start wireplumber`. Starting WirePlumber after the bridge is ready lets it discover the capture nodes.
+
+Remove the setting or set it to `full` and repeat the restarts to restore `3472×4616`.
 
 Direct libcamera capture exposes two tested OV64B40 sensor modes. The highest tested mode is `4624×3472` RAW10 at 30.08 fps. The `1920×1080` RAW10 mode delivered 59.998 fps. Software ISP output measured 20.75 fps and 56.6 fps respectively. The driver currently exposes the binned 16-megapixel mode as its highest resolution. The sensor's full pixel-array mode is outside the current driver mode table.
 
@@ -83,7 +91,7 @@ The GT9764 lens is exposed through V4L2 `focus_absolute`, and libcamera 0.8.0+ma
 * The rear main camera requires a kernel with OV64B40 enabled (otherwise `/dev/video43` stays output-only).
 * For an upright front camera, pair this bridge with the unflipped GRBG S5K3P9 driver (`linux-xiaomi-marble` `7.3.9+marble4` or later).
 * udev starts `marble-camera.service`. One multi-call executable runs the supervisor, one worker per registered camera, and the Wayland user service. Each worker releases its sensor when the last reader disconnects.
-* The orientation service adjusts the processed V4L2 loopbacks. Direct libcamera applications such as Plasma Camera 26.08.2 bypass that service, so their displayed orientation depends on the application. Plasma Camera opened the main camera and processed preview frames during the device test. Its rendered orientation was not visually checked.
+* The orientation service adjusts the processed V4L2 loopbacks. Plasma Camera 26.08.2 opens the sensor directly through libcamera. In the device test it opened the S5K3P9 front camera at `2296×1728` and continued submitting preview frames with the same 90° rotation to Qt as KDE cycled through all four screen orientations.
 * On Debian, `linux-xiaomi-marble` ships `v4l2loopback` and `marble-device-support` pulls in the required GStreamer plugins.
 
 Credits: LazyBonesLZY (front/macro sensor ports), dianqk ([OV64B40 patches](https://github.com/dianqk/nixos-android-devices/blob/17f4a785e2737d4635d2bf55369e519a635bde49/pkgs/linux-kernel/sm7475/marble/PATCHES.md#cameras)), and bluseliu50 / yzddmr6 for the on-demand V4L2 bridge design (see [camera/COPYING](camera/COPYING)).

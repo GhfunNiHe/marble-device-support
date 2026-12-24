@@ -1,5 +1,6 @@
 marble-device-support (1.0.0-48) UNRELEASED; urgency=medium
 
+  * Add an opt-in 1080p60 capture mode for the rear main camera bridge.
   * Document the tested main-camera bridge throughput, direct sensor modes and
     current autofocus verification status.
 

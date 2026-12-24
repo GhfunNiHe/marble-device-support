@@ -59,6 +59,9 @@ struct camera {
 	uint8_t transform;
 	GstBus *bus;
 	atomic_bool received_frame;
+	unsigned int capture_width;
+	unsigned int capture_height;
+	bool high_rate;
 	uint8_t *packed;
 };
 
@@ -92,7 +95,7 @@ static bool publish(int fd, const uint8_t *frame, size_t frame_size)
 
 static bool publish_black(struct camera *cam)
 {
-	size_t frame_size = cam->model->capture_width * cam->model->capture_height * 2;
+	size_t frame_size = cam->capture_width * cam->capture_height * 2;
 
 	/* Studio-range YUYV: Y=16, Cb=Cr=128. */
 	for (size_t i = 0; i < frame_size; i += 2) {
@@ -106,6 +109,7 @@ static bool setup_output(struct camera *cam)
 {
 	struct v4l2_capability cap = {0};
 	struct v4l2_format fmt = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
+	struct v4l2_streamparm parm = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
 	struct v4l2_pix_format *pix = &fmt.fmt.pix;
 	unsigned int width, height, row_size, frame_size;
 	struct v4l2_event_subscription sub = {
@@ -125,8 +129,20 @@ static bool setup_output(struct camera *cam)
 		fprintf(stderr, "Unrecognized camera output '%s' (%s)\n", cap.card, cap.driver);
 		return false;
 	}
-	width = cam->model->capture_height;
-	height = cam->model->capture_width;
+	cam->capture_width = cam->model->capture_width;
+	cam->capture_height = cam->model->capture_height;
+	if (!strcmp(cam->model->id, "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10")) {
+		const char *mode = g_getenv("MARBLE_MAIN_CAMERA_MODE");
+		if (g_strcmp0(mode, "1080p60") == 0) {
+			cam->high_rate = true;
+			cam->capture_width = 1912;
+			cam->capture_height = 1080;
+		} else if (mode && *mode && strcmp(mode, "full")) {
+			fprintf(stderr, "Unknown main camera mode '%s'; using full resolution\n", mode);
+		}
+	}
+	width = cam->capture_height;
+	height = cam->capture_width;
 	row_size = width * 2;
 	frame_size = row_size * height;
 	pix->width = width;
@@ -147,6 +163,12 @@ static bool setup_output(struct camera *cam)
 		fprintf(stderr, "%s did not accept tightly packed %ux%u YUYV",
 			cap.card, width, height);
 		fputc(10, stderr);
+		return false;
+	}
+	parm.parm.output.timeperframe.numerator = 1;
+	parm.parm.output.timeperframe.denominator = cam->high_rate ? 60 : 30;
+	if (xioctl(cam->fd, VIDIOC_S_PARM, &parm) < 0) {
+		perror("configure V4L2 output frame interval");
 		return false;
 	}
 	if (xioctl(cam->fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
@@ -186,8 +208,8 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 	GstMapInfo map;
 	gsize offset;
 	gint stride;
-	unsigned int width = cam->model->capture_height;
-	unsigned int height = cam->model->capture_width;
+	unsigned int width = cam->capture_height;
+	unsigned int height = cam->capture_width;
 	unsigned int row_size = width * 2;
 	unsigned int frame_size = row_size * height;
 	bool published = false;
@@ -243,18 +265,26 @@ static bool start_camera(struct camera *cam)
 
 	/* Loopback clients keep their negotiated frame size across display turns. */
 	g_autofree char *description = g_strdup_printf(
-		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
+		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u,pixel-aspect-ratio=1/1%s ! "
 		"videoflip name=rotate ! videoscale add-borders=true ! videoconvert ! "
 		"video/x-raw,format=YUY2,colorimetry=bt601,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
 		"appsink name=out emit-signals=true sync=false max-buffers=1 drop=true",
-		cam->model->capture_width, cam->model->capture_height,
-		cam->model->capture_height, cam->model->capture_width);
+		cam->capture_width, cam->capture_height, cam->high_rate ? ",framerate=60/1" : "",
+		cam->capture_height, cam->capture_width);
 	cam->pipeline = gst_parse_launch(description, &error);
 	if (error || !cam->pipeline) {
 		fprintf(stderr, "Create camera pipeline: %s\n", error ? error->message : "failed");
 		return false;
 	}
 	source = gst_bin_get_by_name(GST_BIN(cam->pipeline), "sensor");
+	if (cam->high_rate) {
+		if (!g_object_class_find_property(G_OBJECT_GET_CLASS(source), "sensor-config")) {
+			fprintf(stderr, "1080p60 requires a libcamerasrc with sensor-config support\n");
+			return false;
+		}
+		gst_util_set_object_arg(G_OBJECT(source), "sensor-config",
+					"sensor/config,width=1920,height=1080,depth=10");
+	}
 	cam->flip = gst_bin_get_by_name(GST_BIN(cam->pipeline), "rotate");
 	set_transform(cam, cam->transform);
 	sink = gst_bin_get_by_name(GST_BIN(cam->pipeline), "out");
