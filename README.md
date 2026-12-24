@@ -62,7 +62,7 @@ systemctl --user enable --now marble-camera-rotation.service
 
 ### Cameras
 
-The V4L2 and PipeWire bridges default to portrait `1080×1920` YUYV for all four cameras, preserving source aspect ratio with letterboxing as needed. Rear main and ultrawide use `1920×1080` sensor modes (advertising 60 fps); front and macro scale their native modes (advertising 30 fps).
+The V4L2 and PipeWire bridges default to 1080p YUYV for all four cameras, with 1080×1920 in portrait and 1920×1080 in landscape. They preserve the source aspect ratio and add borders as needed. Rear main and ultrawide use `1920×1080` sensor modes (advertising 60 fps); front and macro scale their native modes (advertising 30 fps).
 
 | Camera | Sensor | V4L2 device | 1080p mode | Full mode |
 | --- | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ systemctl --user start wireplumber
 ```
 
 * A legacy `MARBLE_MAIN_CAMERA_MODE=full` setting still applies to the main camera when `MARBLE_CAMERA_MODE` is unset.
-* In a Wayland session, the four processed cameras follow the built-in display orientation within the fixed frame size (letterboxing landscape frames). Without an active Wayland session, outputs default to portrait. Stop `marble-camera-rotation.service` (user unit) to lock portrait orientation; the service restarts automatically after a Wayland compositor disconnects.
+* In a Wayland session, the four processed cameras follow the built-in display orientation. Each camera switches its frame dimensions when idle, including in full mode. During capture, frames keep the dimensions negotiated by the app and rotate within that canvas. Close the camera and reopen it after turning the screen to use the new frame dimensions. Without an active Wayland session, outputs default to portrait. Stop `marble-camera-rotation.service` (user unit) to lock portrait orientation; the service restarts automatically after a Wayland compositor disconnects.
 * WirePlumber publishes the processed loopbacks and hides raw libcamera nodes from desktop camera pickers. Direct `cam` and `qcam` access remains available after closing apps using the loopbacks.
 * The rear main camera (OV64B40) requires a kernel with the driver enabled (otherwise `/dev/video43` stays output-only). The driver currently exposes its `4624×3472` (2×2 binned) and `1920×1080` (4×4 binned) RAW10 modes; the GT9764 lens is exposed via V4L2 `focus_absolute` and libcamera AF controls (optical focus sharpness is still pending verification).
 * For an upright front camera, use the unflipped GRBG S5K3P9 driver (`linux-xiaomi-marble` `7.3.9+marble4` or later).

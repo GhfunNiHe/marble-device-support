@@ -1,3 +1,10 @@
+marble-device-support (1.0.0-50) UNRELEASED; urgency=medium
+
+  * Match idle camera output dimensions to the display orientation and retain
+    negotiated dimensions until the capture client releases the device.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Thu, 24 Dec 2026 15:15:00 +0800
+
 marble-device-support (1.0.0-49) UNRELEASED; urgency=medium
 
   * Default all four camera bridges to portrait 1080p and provide a shared

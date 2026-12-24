@@ -57,6 +57,7 @@ static const struct camera_model {
 struct camera {
 	const struct camera_model *model;
 	int fd;
+	const char *path;
 	GstElement *pipeline;
 	GstElement *flip;
 	uint8_t transform;
@@ -64,6 +65,8 @@ struct camera {
 	atomic_bool received_frame;
 	unsigned int capture_width;
 	unsigned int capture_height;
+	unsigned int portrait_width;
+	unsigned int portrait_height;
 	unsigned int output_width;
 	unsigned int output_height;
 	unsigned int fps;
@@ -130,22 +133,78 @@ static void select_mode(struct camera *cam)
 		cam->capture_height = PREVIEW_WIDTH;
 		cam->fps = 60;
 	}
-	cam->output_width = full ? cam->capture_height : PREVIEW_WIDTH;
-	cam->output_height = full ? cam->capture_width : PREVIEW_HEIGHT;
+	cam->portrait_width = full ? cam->capture_height : PREVIEW_WIDTH;
+	cam->portrait_height = full ? cam->capture_width : PREVIEW_HEIGHT;
 }
 
-static bool setup_output(struct camera *cam)
+static struct v4l2_format output_format(unsigned int width, unsigned int height)
 {
-	struct v4l2_capability cap = {0};
-	struct v4l2_format fmt = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
+	return (struct v4l2_format) {
+		.type = V4L2_BUF_TYPE_VIDEO_OUTPUT,
+		.fmt.pix = {
+			.width = width,
+			.height = height,
+			.pixelformat = V4L2_PIX_FMT_YUYV,
+			.field = V4L2_FIELD_NONE,
+			.bytesperline = width * 2,
+			.sizeimage = width * height * 2,
+			.colorspace = V4L2_COLORSPACE_SMPTE170M,
+		},
+	};
+}
+
+static bool setup_output(struct camera *cam, unsigned int width, unsigned int height)
+{
+	struct v4l2_format fmt = output_format(width, height);
+	const struct v4l2_pix_format *pix = &fmt.fmt.pix;
 	struct v4l2_streamparm parm = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
-	struct v4l2_pix_format *pix = &fmt.fmt.pix;
-	unsigned int width, height, row_size, frame_size;
 	struct v4l2_event_subscription sub = {
 		.type = CLIENT_USAGE, .flags = V4L2_EVENT_SUB_FL_SEND_INITIAL,
 	};
 
-	if (xioctl(cam->fd, VIDIOC_QUERYCAP, &cap) < 0) {
+	cam->fd = open(cam->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+	if (cam->fd < 0) {
+		perror(cam->path);
+		return false;
+	}
+	if (xioctl(cam->fd, VIDIOC_S_FMT, &fmt) < 0) {
+		perror("configure V4L2 output");
+		return false;
+	}
+	/* A reader may acquire the current format while the writer is reopening. */
+	if (pix->pixelformat != V4L2_PIX_FMT_YUYV || !pix->width || !pix->height ||
+	    pix->bytesperline != pix->width * 2 || pix->sizeimage != pix->bytesperline * pix->height) {
+		fprintf(stderr, "%s did not accept tightly packed YUYV\n", cam->path);
+		return false;
+	}
+	cam->output_width = pix->width;
+	cam->output_height = pix->height;
+	parm.parm.output.timeperframe.numerator = 1;
+	parm.parm.output.timeperframe.denominator = cam->fps;
+	if (xioctl(cam->fd, VIDIOC_S_PARM, &parm) < 0) {
+		perror("configure V4L2 output frame interval");
+		return false;
+	}
+	if (xioctl(cam->fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
+		perror("subscribe to loopback capture usage");
+		return false;
+	}
+	cam->packed = g_realloc(cam->packed, pix->sizeimage);
+	return publish_black(cam);
+}
+
+static bool select_camera(struct camera *cam)
+{
+	struct v4l2_capability cap = {0};
+	int fd = open(cam->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+
+	if (fd < 0) {
+		perror(cam->path);
+		return false;
+	}
+	int ret = xioctl(fd, VIDIOC_QUERYCAP, &cap);
+	close(fd);
+	if (ret < 0) {
 		perror("VIDIOC_QUERYCAP");
 		return false;
 	}
@@ -159,42 +218,7 @@ static bool setup_output(struct camera *cam)
 		return false;
 	}
 	select_mode(cam);
-	width = cam->output_width;
-	height = cam->output_height;
-	row_size = width * 2;
-	frame_size = row_size * height;
-	pix->width = width;
-	pix->height = height;
-	pix->pixelformat = V4L2_PIX_FMT_YUYV;
-	pix->field = V4L2_FIELD_NONE;
-	pix->bytesperline = row_size;
-	pix->sizeimage = frame_size;
-	pix->colorspace = V4L2_COLORSPACE_SMPTE170M;
-	if (xioctl(cam->fd, VIDIOC_S_FMT, &fmt) < 0 ||
-	    xioctl(cam->fd, VIDIOC_G_FMT, &fmt) < 0) {
-		perror("configure V4L2 output");
-		return false;
-	}
-	if (pix->width != width || pix->height != height ||
-	    pix->pixelformat != V4L2_PIX_FMT_YUYV ||
-	    pix->bytesperline != row_size || pix->sizeimage != frame_size) {
-		fprintf(stderr, "%s did not accept tightly packed %ux%u YUYV",
-			cap.card, width, height);
-		fputc(10, stderr);
-		return false;
-	}
-	parm.parm.output.timeperframe.numerator = 1;
-	parm.parm.output.timeperframe.denominator = cam->fps;
-	if (xioctl(cam->fd, VIDIOC_S_PARM, &parm) < 0) {
-		perror("configure V4L2 output frame interval");
-		return false;
-	}
-	if (xioctl(cam->fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
-		perror("subscribe to v4l2loopback capture usage");
-		return false;
-	}
-	cam->packed = g_malloc(frame_size);
-	return publish_black(cam);
+	return true;
 }
 
 static void notify_device(int fd)
@@ -416,20 +440,51 @@ static void read_rotation(struct rotation *rotation, struct camera *cam)
 	set_transform(cam, turns[count - 1]);
 }
 
+static bool output_needs_resize(const struct camera *cam)
+{
+	return (cam->output_width > cam->output_height) != (cam->transform % 2 != 0);
+}
+
+static bool resize_idle_output(struct camera *cam)
+{
+	bool landscape = cam->transform % 2;
+	unsigned int width = landscape ? cam->portrait_height : cam->portrait_width;
+	unsigned int height = landscape ? cam->portrait_width : cam->portrait_height;
+	struct v4l2_format fmt = output_format(width, height);
+
+	/* STREAMOFF can precede the reader releasing its format and buffers. */
+	if (xioctl(cam->fd, VIDIOC_TRY_FMT, &fmt) < 0 ||
+	    fmt.fmt.pix.width != width || fmt.fmt.pix.height != height)
+		return true;
+
+	/* A loopback write() fd cannot restart file I/O after releasing its buffers. */
+	close(cam->fd);
+	if (!setup_output(cam, width, height))
+		return false;
+	notify_device(cam->fd);
+	return true;
+}
+
 static int run(struct camera *cam, int signal_fd)
 {
 	struct rotation rotation = { .fd = -1 };
 	bool active = false;
 	int backoff = 1;
 	gint64 wake = 0;
+	gint64 next_resize = 0;
 
 	for (;;) {
 		GPollFD bus_fd = { .fd = -1 };
 		gint64 now = g_get_monotonic_time();
 		bool failed = false;
 
-		if (active && now >= rotation.next_check)
+		if (now >= rotation.next_check)
 			check_session(&rotation, cam);
+		if (!active && output_needs_resize(cam) && now >= next_resize) {
+			if (!resize_idle_output(cam))
+				return 1;
+			next_resize = now + 250000;
+		}
 		if (active && now >= wake) {
 			if (!cam->pipeline) {
 				failed = !start_camera(cam);
@@ -458,8 +513,12 @@ static int run(struct camera *cam, int signal_fd)
 			{ .fd = bus_fd.fd, .events = POLLIN },
 			{ .fd = rotation.fd, .events = POLLIN },
 		};
-		gint64 deadline = MIN(wake, rotation.next_check);
-		int timeout = active ? MAX(0, deadline - g_get_monotonic_time() + 999) / 1000 : -1;
+		gint64 deadline = rotation.next_check;
+		if (active)
+			deadline = MIN(deadline, wake);
+		else if (output_needs_resize(cam))
+			deadline = MIN(deadline, next_resize);
+		int timeout = MAX(0, deadline - g_get_monotonic_time() + 999) / 1000;
 		if (poll(fds, G_N_ELEMENTS(fds), timeout) < 0) {
 			if (errno == EINTR)
 				continue;
@@ -474,6 +533,7 @@ static int run(struct camera *cam, int signal_fd)
 		}
 		if (fds[3].revents) {
 			read_rotation(&rotation, cam);
+			next_resize = 0;
 			if (!cam->pipeline && backoff == 1)
 				wake = 0;
 		}
@@ -483,14 +543,13 @@ static int run(struct camera *cam, int signal_fd)
 				return 1;
 			if (was_active && !active) {
 				stop_camera(cam);
-				disconnect_rotation(&rotation, cam);
+				next_resize = 0;
 				if (!publish_black(cam))
 					return 1;
 				backoff = 1;
 			} else if (!was_active && active) {
-				check_session(&rotation, cam);
 				/* Bound initial orientation lookup so a stalled session cannot block capture. */
-				wake = rotation.fd >= 0 ? g_get_monotonic_time() + 250000 : 0;
+				wake = rotation.fd >= 0 && !rotation.received ? g_get_monotonic_time() + 250000 : 0;
 			}
 		}
 	}
@@ -519,18 +578,16 @@ int marble_camera_main(int argc, char **argv)
 		return 1;
 	}
 	gst_init(NULL, NULL);
-	cam.fd = open(argv[1], O_RDWR | O_CLOEXEC | O_NONBLOCK);
-	if (cam.fd < 0) {
-		perror(argv[1]);
-	} else {
-		if (setup_output(&cam)) {
-			notify_device(cam.fd);
-			result = run(&cam, signal_fd);
-			stop_camera(&cam);
-		}
-		close(cam.fd);
-		g_free(cam.packed);
+	cam.path = argv[1];
+	cam.fd = -1;
+	if (select_camera(&cam) && setup_output(&cam, cam.portrait_width, cam.portrait_height)) {
+		notify_device(cam.fd);
+		result = run(&cam, signal_fd);
+		stop_camera(&cam);
 	}
+	if (cam.fd >= 0)
+		close(cam.fd);
+	g_free(cam.packed);
 	close(signal_fd);
 	return result;
 }
