@@ -62,9 +62,9 @@ systemctl --user enable --now marble-camera-rotation.service
 
 ### Cameras
 
-The V4L2 and PipeWire bridges default to 1080p YUYV for all four cameras, with 1080×1920 in portrait and 1920×1080 in landscape. They preserve the source aspect ratio and add borders as needed.
+The V4L2 and PipeWire bridges default to 1080p YUYV for all four cameras (`1080×1920` in portrait, `1920×1080` in landscape), preserving source aspect ratio with letterboxing as needed.
 
-With `linux-xiaomi-marble` 7.3.9+marble6 or later, rear main and ultrawide offer 60 fps first and 30 fps on the same 1080p node. Snapshot can select 30 fps. The next client defaults to 60 fps. Front, macro and sensors without a native 1080p mode offer 30 fps. The table shows measured throughput at the preferred rates.
+With `linux-xiaomi-marble` `7.3.9+marble6` or later, the rear main and ultrawide 1080p nodes advertise 60 fps by default alongside 30 fps (so clients capped at 30 fps, such as GNOME Snapshot, can negotiate it without affecting subsequent 60 fps clients). Front, macro, and any sensors without a native 1080p mode advertise 30 fps. The table below lists measured throughput at the preferred rates.
 
 | Camera | Sensor | V4L2 device | 1080p mode | Full mode |
 | --- | --- | --- | --- | --- |
@@ -82,7 +82,7 @@ systemctl --user start wireplumber
 ```
 
 * A legacy `MARBLE_MAIN_CAMERA_MODE=full` setting still applies to the main camera when `MARBLE_CAMERA_MODE` is unset.
-* In a Wayland session, the four processed cameras follow the built-in display orientation. Each camera switches its frame dimensions when idle, including in full mode. During capture, frames keep the dimensions negotiated by the app and rotate within that canvas. Close the camera and reopen it after turning the screen to use the new frame dimensions. Without an active Wayland session, outputs default to portrait. Stop `marble-camera-rotation.service` (user unit) to lock portrait orientation; the service restarts automatically after a Wayland compositor disconnects.
+* In a Wayland session, the four processed cameras follow the built-in display orientation, updating their frame dimensions while idle (including in full mode). Active captures keep their negotiated canvas size and rotate within it, so close and reopen the camera after rotating to pick up the new dimensions. Without an active Wayland session, outputs default to portrait. Stop `marble-camera-rotation.service` (user unit) to lock portrait orientation; the service restarts automatically after a Wayland compositor disconnects.
 * WirePlumber publishes the processed loopbacks and hides raw libcamera nodes from desktop camera pickers. Direct `cam` and `qcam` access remains available after closing apps using the loopbacks.
 * The rear main camera (OV64B40) requires a kernel with the driver enabled (otherwise `/dev/video43` stays output-only). The driver currently exposes its `4624×3472` (2×2 binned) and `1920×1080` (4×4 binned) RAW10 modes; the GT9764 lens is exposed via V4L2 `focus_absolute` and libcamera AF controls (optical focus sharpness is still pending verification).
 * For an upright front camera, use the unflipped GRBG S5K3P9 driver (`linux-xiaomi-marble` `7.3.9+marble4` or later).
