@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
 #include <poll.h>
 #include <signal.h>
@@ -32,6 +33,8 @@
 
 /* v4l2loopback 0.15.4 queues the current capture state in u.data[0..3]. */
 #define CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08e00000 + 1)
+/* Opt into the Marble loopback's two discrete preview intervals. */
+#define CLIENT_USAGE_F_60_30 (1U << 31)
 #define PREVIEW_WIDTH 1080
 #define PREVIEW_HEIGHT 1920
 
@@ -69,7 +72,8 @@ struct camera {
 	unsigned int portrait_height;
 	unsigned int output_width;
 	unsigned int output_height;
-	unsigned int fps;
+	unsigned int max_fps;
+	unsigned int stream_fps;
 	uint8_t *packed;
 };
 
@@ -113,6 +117,32 @@ static bool publish_black(struct camera *cam)
 	return publish(cam->fd, cam->packed, frame_size);
 }
 
+static bool has_1080p_mode(const struct camera *cam)
+{
+	g_autofree char *path = marble_camera_sensor_path(cam->path);
+	struct v4l2_subdev_mbus_code_enum code = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
+	struct v4l2_subdev_frame_size_enum size = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
+	int fd = path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+	bool found = false;
+
+	/* Both preview sensors expose a single RAW code on pad 0. Older
+	 * OV64B40 drivers only expose the slower 4624x3472 mode. */
+	if (fd < 0)
+		return false;
+	if (xioctl(fd, VIDIOC_SUBDEV_ENUM_MBUS_CODE, &code) == 0) {
+		size.code = code.code;
+		while (xioctl(fd, VIDIOC_SUBDEV_ENUM_FRAME_SIZE, &size) == 0) {
+			if (size.min_width == PREVIEW_HEIGHT && size.min_height == PREVIEW_WIDTH) {
+				found = true;
+				break;
+			}
+			size.index++;
+		}
+	}
+	close(fd);
+	return found;
+}
+
 static void select_mode(struct camera *cam)
 {
 	const char *mode = g_getenv("MARBLE_CAMERA_MODE");
@@ -126,12 +156,13 @@ static void select_mode(struct camera *cam)
 
 	cam->capture_width = cam->model->full_width;
 	cam->capture_height = cam->model->full_height;
-	cam->fps = 30;
+	cam->max_fps = 30;
 	if (!full && cam->model->preview_60fps) {
 		/* The software ISP crops eight columns from these 1920x1080 modes. */
 		cam->capture_width = 1912;
 		cam->capture_height = PREVIEW_WIDTH;
-		cam->fps = 60;
+		if (has_1080p_mode(cam))
+			cam->max_fps = 60;
 	}
 	cam->portrait_width = full ? cam->capture_height : PREVIEW_WIDTH;
 	cam->portrait_height = full ? cam->capture_width : PREVIEW_HEIGHT;
@@ -180,11 +211,13 @@ static bool setup_output(struct camera *cam, unsigned int width, unsigned int he
 	cam->output_width = pix->width;
 	cam->output_height = pix->height;
 	parm.parm.output.timeperframe.numerator = 1;
-	parm.parm.output.timeperframe.denominator = cam->fps;
+	parm.parm.output.timeperframe.denominator = cam->max_fps;
 	if (xioctl(cam->fd, VIDIOC_S_PARM, &parm) < 0) {
 		perror("configure V4L2 output frame interval");
 		return false;
 	}
+	if (cam->max_fps == 60)
+		sub.flags |= CLIENT_USAGE_F_60_30;
 	if (xioctl(cam->fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
 		perror("subscribe to loopback capture usage");
 		return false;
@@ -304,6 +337,13 @@ static bool start_camera(struct camera *cam)
 {
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GstElement) source = NULL, sink = NULL;
+	const char *rate = "";
+
+	/* Some sensors still deliver 60 frames/s with 30/1 source caps.
+	 * Drop excess frames before rotation and never synthesize frames. */
+	if (cam->max_fps == 60)
+		rate = cam->stream_fps == 60 ? ",framerate=60/1" :
+			" ! videorate drop-only=true max-rate=30 ! video/x-raw,framerate=30/1";
 
 	/* Loopback clients keep their negotiated frame size across display turns. */
 	g_autofree char *description = g_strdup_printf(
@@ -311,7 +351,7 @@ static bool start_camera(struct camera *cam)
 		"videoflip name=rotate ! videoscale add-borders=true ! videoconvert ! "
 		"video/x-raw,format=YUY2,colorimetry=bt601,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
 		"appsink name=out emit-signals=true sync=false max-buffers=1 drop=true",
-		cam->capture_width, cam->capture_height, cam->fps == 60 ? ",framerate=60/1" : "",
+		cam->capture_width, cam->capture_height, rate,
 		cam->output_width, cam->output_height);
 	cam->pipeline = gst_parse_launch(description, &error);
 	if (error || !cam->pipeline) {
@@ -359,11 +399,11 @@ static void stop_camera(struct camera *cam)
 	gst_clear_object(&cam->flip);
 }
 
-static bool read_usage(int fd, bool *active)
+static bool read_usage(struct camera *cam, bool *active)
 {
 	struct v4l2_event ev;
 
-	while (xioctl(fd, VIDIOC_DQEVENT, &ev) == 0) {
+	while (xioctl(cam->fd, VIDIOC_DQEVENT, &ev) == 0) {
 		uint32_t count;
 		if (ev.type == CLIENT_USAGE) {
 			memcpy(&count, ev.u.data, sizeof(count));
@@ -371,10 +411,22 @@ static bool read_usage(int fd, bool *active)
 		}
 	}
 	/* The V4L2 core returns ENOENT after the last queued event. */
-	if (errno == ENOENT || errno == EAGAIN)
-		return true;
-	perror("read v4l2loopback capture usage");
-	return false;
+	if (errno != ENOENT && errno != EAGAIN) {
+		perror("read v4l2loopback capture usage");
+		return false;
+	}
+	cam->stream_fps = cam->max_fps;
+	if (*active && cam->max_fps == 60) {
+		struct v4l2_streamparm parm = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
+		if (xioctl(cam->fd, VIDIOC_G_PARM, &parm) < 0) {
+			perror("read negotiated V4L2 frame interval");
+			return false;
+		}
+		struct v4l2_fract tpf = parm.parm.output.timeperframe;
+		if (tpf.numerator == 1 && tpf.denominator == 30)
+			cam->stream_fps = 30;
+	}
+	return true;
 }
 
 struct rotation {
@@ -539,15 +591,18 @@ static int run(struct camera *cam, int signal_fd)
 		}
 		if (fds[0].revents & POLLPRI) {
 			bool was_active = active;
-			if (!read_usage(cam->fd, &active))
+			unsigned int previous_fps = cam->stream_fps;
+			if (!read_usage(cam, &active))
 				return 1;
-			if (was_active && !active) {
+			/* A fast reopen can coalesce stop and start into one usage event. */
+			if (was_active && (!active || previous_fps != cam->stream_fps)) {
 				stop_camera(cam);
 				next_resize = 0;
-				if (!publish_black(cam))
+				if (!active && !publish_black(cam))
 					return 1;
 				backoff = 1;
-			} else if (!was_active && active) {
+			}
+			if (active && (!was_active || previous_fps != cam->stream_fps)) {
 				/* Bound initial orientation lookup so a stalled session cannot block capture. */
 				wake = rotation.fd >= 0 && !rotation.received ? g_get_monotonic_time() + 250000 : 0;
 			}

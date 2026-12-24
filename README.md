@@ -62,7 +62,9 @@ systemctl --user enable --now marble-camera-rotation.service
 
 ### Cameras
 
-The V4L2 and PipeWire bridges default to 1080p YUYV for all four cameras, with 1080×1920 in portrait and 1920×1080 in landscape. They preserve the source aspect ratio and add borders as needed. Rear main and ultrawide use `1920×1080` sensor modes (advertising 60 fps); front and macro scale their native modes (advertising 30 fps).
+The V4L2 and PipeWire bridges default to 1080p YUYV for all four cameras, with 1080×1920 in portrait and 1920×1080 in landscape. They preserve the source aspect ratio and add borders as needed.
+
+With `linux-xiaomi-marble` 7.3.9+marble6 or later, rear main and ultrawide offer 60 fps first and 30 fps on the same 1080p node. Snapshot can select 30 fps. The next client defaults to 60 fps. Front, macro and sensors without a native 1080p mode offer 30 fps. The table shows measured throughput at the preferred rates.
 
 | Camera | Sensor | V4L2 device | 1080p mode | Full mode |
 | --- | --- | --- | --- | --- |

@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <glob.h>
+#include <glib.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -25,23 +26,30 @@ static struct worker workers[] = {
 	{ "/dev/video43", "ov64b40", 0 },
 };
 
-static bool sensor_ready(const struct worker *worker)
+char *marble_camera_sensor_path(const char *device)
 {
 	char path[128];
 	glob_t matches = { 0 };
-	bool found;
+	char *node = NULL;
 
-	/* Keep exclusive-caps devices output-only until their sensor registers. */
-	snprintf(path, sizeof(path), "/sys/bus/i2c/drivers/%s/*/video4linux/v4l-subdev*",
-		 worker->sensor);
-	found = glob(path, 0, NULL, &matches) == 0;
+	for (size_t i = 0; i < G_N_ELEMENTS(workers); i++) {
+		if (strcmp(device, workers[i].device))
+			continue;
+		snprintf(path, sizeof(path), "/sys/bus/i2c/drivers/%s/*/video4linux/v4l-subdev*",
+			 workers[i].sensor);
+		if (glob(path, 0, NULL, &matches) == 0)
+			node = g_strconcat("/dev", strrchr(matches.gl_pathv[0], '/'), NULL);
+		break;
+	}
 	globfree(&matches);
-	return found;
+	return node;
 }
 
 static void start_worker(struct worker *worker, const sigset_t *mask)
 {
-	if (access(worker->device, F_OK) < 0 || !sensor_ready(worker))
+	/* Keep exclusive-caps devices output-only until their sensor registers. */
+	g_autofree char *sensor = marble_camera_sensor_path(worker->device);
+	if (access(worker->device, F_OK) < 0 || !sensor)
 		return;
 
 	pid_t child = fork();

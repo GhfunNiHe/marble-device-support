@@ -1,3 +1,12 @@
+marble-device-support (1.0.0-52) UNRELEASED; urgency=medium
+
+  * Prefer 60 fps at 1080p on the rear main and ultrawide cameras. With
+    linux-xiaomi-marble 7.3.9+marble6, offer 30 fps on the same nodes for
+    clients such as Snapshot and follow the negotiated rate at stream start.
+  * Use 30 fps when a sensor driver lacks its 1080p mode.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Thu, 24 Dec 2026 21:54:00 +0800
+
 marble-device-support (1.0.0-51) UNRELEASED; urgency=medium
 
   * Query current video formats on the four Marble PipeWire nodes so that
