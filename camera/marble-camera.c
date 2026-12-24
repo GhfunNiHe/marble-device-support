@@ -32,23 +32,26 @@
 
 /* v4l2loopback 0.15.4 queues the current capture state in u.data[0..3]. */
 #define CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08e00000 + 1)
+#define PREVIEW_WIDTH 1080
+#define PREVIEW_HEIGHT 1920
 
 static const struct camera_model {
 	const char *label;
 	const char *id;
 	GstVideoOrientationMethod portrait;
-	unsigned int capture_width;
-	unsigned int capture_height;
+	unsigned int full_width;
+	unsigned int full_height;
+	bool preview_60fps;
 	bool front;
 } cameras[] = {
 	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a",
-	  GST_VIDEO_ORIENTATION_90L, 3272, 2464, false },
+	  GST_VIDEO_ORIENTATION_90L, 3272, 2464, true, false },
 	{ "Marble Front", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@10",
-	  GST_VIDEO_ORIENTATION_90R, 2296, 1728, true },
+	  GST_VIDEO_ORIENTATION_90R, 2296, 1728, false, true },
 	{ "Marble Rear Macro", "/base/soc@0/cci@ac16000/i2c-bus@0/camera@37",
-	  GST_VIDEO_ORIENTATION_90L, 1592, 1200, false },
+	  GST_VIDEO_ORIENTATION_90L, 1592, 1200, false, false },
 	{ "Marble Rear Main", "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10",
-	  GST_VIDEO_ORIENTATION_90R, 4616, 3472, false },
+	  GST_VIDEO_ORIENTATION_90R, 4616, 3472, true, false },
 };
 
 struct camera {
@@ -61,7 +64,9 @@ struct camera {
 	atomic_bool received_frame;
 	unsigned int capture_width;
 	unsigned int capture_height;
-	bool high_rate;
+	unsigned int output_width;
+	unsigned int output_height;
+	unsigned int fps;
 	uint8_t *packed;
 };
 
@@ -95,7 +100,7 @@ static bool publish(int fd, const uint8_t *frame, size_t frame_size)
 
 static bool publish_black(struct camera *cam)
 {
-	size_t frame_size = cam->capture_width * cam->capture_height * 2;
+	size_t frame_size = cam->output_width * cam->output_height * 2;
 
 	/* Studio-range YUYV: Y=16, Cb=Cr=128. */
 	for (size_t i = 0; i < frame_size; i += 2) {
@@ -103,6 +108,30 @@ static bool publish_black(struct camera *cam)
 		cam->packed[i + 1] = 128;
 	}
 	return publish(cam->fd, cam->packed, frame_size);
+}
+
+static void select_mode(struct camera *cam)
+{
+	const char *mode = g_getenv("MARBLE_CAMERA_MODE");
+	bool full = g_strcmp0(mode, "full") == 0;
+
+	/* Keep a previous explicit full-resolution override for the main lens. */
+	if (!mode && cam->model == &cameras[G_N_ELEMENTS(cameras) - 1])
+		full = g_strcmp0(g_getenv("MARBLE_MAIN_CAMERA_MODE"), "full") == 0;
+	if (mode && *mode && !full && strcmp(mode, "1080p"))
+		fprintf(stderr, "Unknown camera mode '%s'; using 1080p\n", mode);
+
+	cam->capture_width = cam->model->full_width;
+	cam->capture_height = cam->model->full_height;
+	cam->fps = 30;
+	if (!full && cam->model->preview_60fps) {
+		/* The software ISP crops eight columns from these 1920x1080 modes. */
+		cam->capture_width = 1912;
+		cam->capture_height = PREVIEW_WIDTH;
+		cam->fps = 60;
+	}
+	cam->output_width = full ? cam->capture_height : PREVIEW_WIDTH;
+	cam->output_height = full ? cam->capture_width : PREVIEW_HEIGHT;
 }
 
 static bool setup_output(struct camera *cam)
@@ -129,20 +158,9 @@ static bool setup_output(struct camera *cam)
 		fprintf(stderr, "Unrecognized camera output '%s' (%s)\n", cap.card, cap.driver);
 		return false;
 	}
-	cam->capture_width = cam->model->capture_width;
-	cam->capture_height = cam->model->capture_height;
-	if (!strcmp(cam->model->id, "/base/soc@0/cci@ac15000/i2c-bus@1/camera@10")) {
-		const char *mode = g_getenv("MARBLE_MAIN_CAMERA_MODE");
-		if (g_strcmp0(mode, "1080p60") == 0) {
-			cam->high_rate = true;
-			cam->capture_width = 1912;
-			cam->capture_height = 1080;
-		} else if (mode && *mode && strcmp(mode, "full")) {
-			fprintf(stderr, "Unknown main camera mode '%s'; using full resolution\n", mode);
-		}
-	}
-	width = cam->capture_height;
-	height = cam->capture_width;
+	select_mode(cam);
+	width = cam->output_width;
+	height = cam->output_height;
 	row_size = width * 2;
 	frame_size = row_size * height;
 	pix->width = width;
@@ -166,7 +184,7 @@ static bool setup_output(struct camera *cam)
 		return false;
 	}
 	parm.parm.output.timeperframe.numerator = 1;
-	parm.parm.output.timeperframe.denominator = cam->high_rate ? 60 : 30;
+	parm.parm.output.timeperframe.denominator = cam->fps;
 	if (xioctl(cam->fd, VIDIOC_S_PARM, &parm) < 0) {
 		perror("configure V4L2 output frame interval");
 		return false;
@@ -208,8 +226,8 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 	GstMapInfo map;
 	gsize offset;
 	gint stride;
-	unsigned int width = cam->capture_height;
-	unsigned int height = cam->capture_width;
+	unsigned int width = cam->output_width;
+	unsigned int height = cam->output_height;
 	unsigned int row_size = width * 2;
 	unsigned int frame_size = row_size * height;
 	bool published = false;
@@ -269,22 +287,14 @@ static bool start_camera(struct camera *cam)
 		"videoflip name=rotate ! videoscale add-borders=true ! videoconvert ! "
 		"video/x-raw,format=YUY2,colorimetry=bt601,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
 		"appsink name=out emit-signals=true sync=false max-buffers=1 drop=true",
-		cam->capture_width, cam->capture_height, cam->high_rate ? ",framerate=60/1" : "",
-		cam->capture_height, cam->capture_width);
+		cam->capture_width, cam->capture_height, cam->fps == 60 ? ",framerate=60/1" : "",
+		cam->output_width, cam->output_height);
 	cam->pipeline = gst_parse_launch(description, &error);
 	if (error || !cam->pipeline) {
 		fprintf(stderr, "Create camera pipeline: %s\n", error ? error->message : "failed");
 		return false;
 	}
 	source = gst_bin_get_by_name(GST_BIN(cam->pipeline), "sensor");
-	if (cam->high_rate) {
-		if (!g_object_class_find_property(G_OBJECT_GET_CLASS(source), "sensor-config")) {
-			fprintf(stderr, "1080p60 requires a libcamerasrc with sensor-config support\n");
-			return false;
-		}
-		gst_util_set_object_arg(G_OBJECT(source), "sensor-config",
-					"sensor/config,width=1920,height=1080,depth=10");
-	}
 	cam->flip = gst_bin_get_by_name(GST_BIN(cam->pipeline), "rotate");
 	set_transform(cam, cam->transform);
 	sink = gst_bin_get_by_name(GST_BIN(cam->pipeline), "out");

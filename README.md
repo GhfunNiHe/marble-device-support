@@ -62,24 +62,24 @@ systemctl --user enable --now marble-camera-rotation.service
 
 ### Cameras
 
-The V4L2 bridge publishes one fixed portrait output mode per camera. The three non-main-camera rows use the sustained capture tests from kernel `7.3.9+marble4` and libcamera `0.8.0-4+marble7`. The main-camera bridge row was retested with kernel `7.3.9+marble5` and libcamera `0.8.0-4+marble8`.
+The V4L2 and PipeWire bridges default to `1080×1920` YUYV for all four cameras. The rear main and ultrawide use their `1920×1080` sensor modes and advertise 60 fps. The front and macro use their native modes scaled to fit the portrait frame and advertise 30 fps. The bridge preserves the source aspect ratio by adding borders as needed.
 
-| Camera | Sensor | V4L2 device | Maximum output | Sustained rate |
-| --- | --- | --- | --- | --- |
-| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | 2464×3272 | about 21 fps |
-| Marble Front | Samsung S5K3P9 | `/dev/video41` | 1728×2296 | about 30 fps |
-| Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 1200×1592 | about 30 fps |
-| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 3472×4616 | 9.1 fps over 90 frames |
+Measured through PipeWire on Marble with `marble-device-support 1.0.0-49`, kernel `7.3.9+marble5`, and libcamera `0.8.0-4+marble8`.
 
-The main camera defaults to `3472×4616` YUYV and advertises a 30 fps interval. A consumer request for a smaller format leaves the selected mode unchanged. The default mode delivered about 9.1 fps through PipeWire on Marble.
+| Camera | Sensor | V4L2 device | 1080p measured fps | Full-mode output | Full measured fps |
+| --- | --- | --- | --- | --- | --- |
+| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | 42–61 | 2464×3272 | 20.5 |
+| Marble Front | Samsung S5K3P9 | `/dev/video41` | about 30 | 1728×2296 | 30.4 |
+| Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 29–30 | 1200×1592 | 30.1 |
+| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 58–60 | 3472×4616 | 9.1 |
 
-The OV64B40 high-rate mode uses the same `/dev/video43` node. It outputs `1080×1912` YUYV after rotation and ISP cropping. It advertises 60 fps and delivered 40.1 fps through PipeWire in the device test. It requires the kernel OV64B40 1080p60 mode and `libcamerasrc` with `sensor-config` support.
+Full mode uses the highest resolution each sensor driver and the software ISP currently expose. OV64B40 uses its 16-megapixel binned mode. Each camera keeps its node name and exposes one format at a time.
 
-1. Close camera clients. Open `sudo systemctl edit marble-camera.service` and add `Environment=MARBLE_MAIN_CAMERA_MODE=1080p60` under `[Service]`.
+1. Close camera clients. Open `sudo systemctl edit marble-camera.service` and add `Environment=MARBLE_CAMERA_MODE=full` under `[Service]`.
 2. Stop WirePlumber with `systemctl --user stop wireplumber`, then restart the bridge with `sudo systemctl restart marble-camera.service`.
-3. After `v4l2-ctl -d /dev/video43 --get-fmt-video` reports `1080×1912`, run `systemctl --user start wireplumber`. Starting WirePlumber after the bridge is ready lets it discover the capture nodes.
+3. Check the formats with `v4l2-ctl -d /dev/video40 --get-fmt-video` and the other device numbers in the table. Then run `systemctl --user start wireplumber`. Starting WirePlumber after the bridge is ready lets it discover the capture nodes.
 
-Remove the setting or set it to `full` and repeat the restarts to restore `3472×4616`.
+Set `MARBLE_CAMERA_MODE=1080p` and repeat the restarts to restore the defaults. An existing `MARBLE_MAIN_CAMERA_MODE=full` setting still applies to the main camera if `MARBLE_CAMERA_MODE` is unset.
 
 Direct libcamera capture exposes two tested OV64B40 sensor modes. The highest tested mode is `4624×3472` RAW10 at 30.08 fps. The `1920×1080` RAW10 mode delivered 59.998 fps. Software ISP output measured 20.75 fps and 56.6 fps respectively. The driver currently exposes the binned 16-megapixel mode as its highest resolution. The sensor's full pixel-array mode is outside the current driver mode table.
 
@@ -87,7 +87,7 @@ The GT9764 lens is exposed through V4L2 `focus_absolute`, and libcamera 0.8.0+ma
 
 * In a Wayland session, the four processed cameras follow the built-in display orientation. The fixed V4L2 frame size remains unchanged, so landscape frames are aspect-preserving letterboxed. Without an active Wayland session, outputs use their normal portrait orientation.
 * To keep a portrait view while the display is rotated, stop `marble-camera-rotation.service` in the user systemd manager. Start it again to resume screen-following. The service restarts after a Wayland compositor disconnects.
-* WirePlumber publishes the processed loopbacks and hides the unadjusted libcamera nodes from desktop camera pickers. Direct `cam` and `qcam` access remains available after closing applications that use the loopbacks.
+* WirePlumber publishes the processed loopbacks and hides the unadjusted libcamera nodes from desktop camera pickers. In GNOME Snapshot 51, open **Select Camera** beside the shutter button to choose among the four cameras. Direct `cam` and `qcam` access remains available after closing applications that use the loopbacks.
 * The rear main camera requires a kernel with OV64B40 enabled (otherwise `/dev/video43` stays output-only).
 * For an upright front camera, pair this bridge with the unflipped GRBG S5K3P9 driver (`linux-xiaomi-marble` `7.3.9+marble4` or later).
 * udev starts `marble-camera.service`. One multi-call executable runs the supervisor, one worker per registered camera, and the Wayland user service. Each worker releases its sensor when the last reader disconnects.
