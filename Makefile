@@ -71,6 +71,7 @@ install: all
 	# Camera module options and desktop integration
 	install -D -m 644 camera/modprobe/v4l2loopback.conf $(DESTDIR)$(PREFIX)/lib/modprobe.d/marble-camera.conf
 	install -D -m 644 camera/wireplumber/50-marble-camera.conf $(DESTDIR)$(PREFIX)/share/wireplumber/wireplumber.conf.d/50-marble-camera.conf
+	install -D -m 644 camera/wireplumber/marble-camera.lua $(DESTDIR)$(PREFIX)/share/wireplumber/scripts/marble-camera.lua
 	install -D -m 644 camera/COPYING $(DESTDIR)$(PREFIX)/share/doc/marble-device-support/camera-COPYING
 
 	# Load the WCD9385 codec and QRTR transport before audio/ModemManager start.

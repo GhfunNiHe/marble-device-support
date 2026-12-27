@@ -1,3 +1,11 @@
+marble-device-support (1.0.0-55) UNRELEASED; urgency=medium
+
+  * Republish idle PipeWire cameras when the bridge changes their frame
+    dimensions so Snapshot can switch lenses after a screen rotation.
+    Restore the default PipeWire parameter cache on all four cameras.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Sun, 27 Dec 2026 21:36:00 +0800
+
 marble-device-support (1.0.0-54) UNRELEASED; urgency=medium
 
   * Use four v4l2loopback buffers per camera to match PipeWire's capture
