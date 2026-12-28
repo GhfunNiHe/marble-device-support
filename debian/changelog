@@ -1,3 +1,11 @@
+marble-device-support (1.0.0-62) UNRELEASED; urgency=medium
+
+  * Offer 3840x2160 at 45 fps and 3008x1692 at 30 or 60 fps on the
+    front camera with the matching Marble 7.4 drivers. Keep the
+    wider 30 fps readout for 4K and retain older loopback support.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Mon, 28 Dec 2026 23:28:50 +0800
+
 marble-device-support (1.0.0-61) UNRELEASED; urgency=medium
 
   * Retry once after 50 ms when the previous lens still owns the camera

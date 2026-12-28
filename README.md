@@ -64,18 +64,20 @@ systemctl --user enable --now marble-camera-rotation.service
 
 Each lens offers its available sizes on one V4L2 device and one PipeWire source. Choose the resolution and frame rate in your camera app if it provides those settings. Other apps choose automatically. The first format is 1080p YUYV (`1080×1920` in portrait, `1920×1080` in landscape). To check the main camera's available formats, run `v4l2-ctl -d /dev/video43 --list-formats-ext`.
 
-The table shows portrait sizes with `marble-device-support 1.0.0-60` and the Marble 7.4 sensor, device tree and loopback updates. In landscape, swap the width and height. Where two rates are listed, the default is 60 fps. An application can request 30 fps without changing the default for the next session.
+The table shows portrait sizes with `marble-device-support 1.0.0-62` and `linux-xiaomi-marble 7.4.0+marble8`. In landscape, swap the width and height. For sizes with two rates, the higher rate is the default. An application can request 30 fps without changing the default for the next session.
 
-For 30 fps on a 60 fps sensor mode, use the matching Marble libcamera packages (Debian 0.8.0-4+marble12 or Ubuntu 0.7.0-1ubuntu2+marble10 or later). The bridge requests the frame interval when opening the camera so the sensor reads half as many frames. Older libcamera builds may ignore the request and continue reading at 60 fps.
+For frame rate selection, use the matching Marble libcamera packages (Debian 0.8.0-4+marble12 or Ubuntu 0.7.0-1ubuntu2+marble10 or later). The bridge requests the frame interval when opening the camera so the sensor reads at the selected rate. Older libcamera builds may ignore the request.
 
 | Camera | Sensor | V4L2 device | 1080p | 4K (2160×3840) | Full resolution at 30 fps |
 | --- | --- | --- | --- | --- | --- |
 | Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | 30/60 fps | — | 2464×3272 |
-| Marble Front | Samsung S5K3P9 | `/dev/video41` | 30/60 fps | 30 fps | 3456×4600 |
+| Marble Front | Samsung S5K3P9 | `/dev/video41` | 30/60 fps | 30/45 fps | 3456×4600 |
 | Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 30 fps | — | 1200×1592 |
 | Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 30/60 fps | 30/60 fps | 3472×4616 |
 
-The front camera uses 2304×1296 for 1080p. For 4K at 30 fps, Linux 7.4.0+marble5 adds a 4608×2592 readout that crops the image to 16:9 in the sensor. With earlier drivers, libcamera crops the 4608×3456 frame when available. Older front drivers and device trees with only the 2304×1728 mode keep 1080p at 30 fps and 1728×2296 in full mode. The main camera uses 4624×2608 for 4K at up to 60 fps. On older drivers it uses 4624×3472 at 30 fps.
+The front camera also offers **1692×3008 at 30 or 60 fps**. The 60 fps mode uses a 3072×1712 sensor crop. For 4K, choose 45 fps for smoother motion or 30 fps for the widest view. The two modes use 4096×2304 and 4608×2592 readouts respectively. Both high-rate crops use unbinned pixels without upscaling or frame duplication. The front camera does not offer 4K60. Run `v4l2-ctl -d /dev/video41 --list-formats-ext` to check your installed versions.
+
+Earlier front camera drivers may offer only 30 fps at 4K. Drivers and device trees with only the 2304×1728 mode keep 1080p at 30 fps and 1728×2296 at full resolution. The main camera uses 4624×2608 for 4K at up to 60 fps. On older drivers it uses 4624×3472 at 30 fps.
 
 The bridge uses GStreamer GL (`gstreamer1.0-gl`) for rotation, scaling and YUYV conversion. It preserves the source aspect ratio with letterboxing as needed. During GPU readback, the frame delivery thread uses the performance cores available to it, then restores its CPU affinity. If the pipeline fails, the bridge retries with software processing at a potentially lower frame rate. Opening a new stream retries the GPU.
 

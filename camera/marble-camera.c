@@ -14,6 +14,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -50,10 +51,13 @@ struct preview_mode {
 	uint32_t width, height, max_fps;
 };
 
+#define MAX_PREVIEW_MODES 4
 struct preview_modes {
 	uint32_t count;
-	struct preview_mode modes[3];
+	struct preview_mode modes[MAX_PREVIEW_MODES];
 };
+#define SET_PREVIEW_MODES_3 _IOC(_IOC_WRITE, 'V', BASE_VIDIOC_PRIVATE, \
+				  offsetof(struct preview_modes, modes[3]))
 #define SET_PREVIEW_MODES _IOW('V', BASE_VIDIOC_PRIVATE, struct preview_modes)
 
 struct camera_mode {
@@ -109,9 +113,9 @@ struct camera {
 	uint8_t transform;
 	GstBus *bus;
 	atomic_bool received_frame;
-	struct camera_mode modes[3];
+	struct camera_mode modes[MAX_PREVIEW_MODES];
 	unsigned int n_modes;
-	const struct camera_mode *mode;
+	struct camera_mode mode;
 	unsigned int output_width;
 	unsigned int output_height;
 	unsigned int stream_fps;
@@ -321,14 +325,23 @@ static void build_modes(struct camera *cam)
 	}
 	if (width >= UHD_WIDTH && height >= UHD_HEIGHT) {
 		/* The simple pipeline picks the smallest readout covering UHD. */
-		bool fast = !cam->model->front && has_sensor_mode(cam, 4624, 2608);
+		unsigned int fps = 30;
+		if (cam->model->front && has_sensor_mode(cam, 4096, 2304))
+			fps = 45;
+		else if (!cam->model->front && has_sensor_mode(cam, 4624, 2608))
+			fps = 60;
 		cam->modes[cam->n_modes++] = (struct camera_mode) {
-			{ UHD_WIDTH, UHD_HEIGHT, fast ? 60 : 30 }, UHD_WIDTH, UHD_HEIGHT,
+			{ UHD_WIDTH, UHD_HEIGHT, fps }, UHD_WIDTH, UHD_HEIGHT,
 		};
 	}
 	cam->modes[cam->n_modes++] = (struct camera_mode) {
 		{ width, height, 30 }, width, height,
 	};
+	/* Leave the original three slots in place for older loopbacks. */
+	if (cam->model->front && has_sensor_mode(cam, 3072, 1712))
+		cam->modes[cam->n_modes++] = (struct camera_mode) {
+			{ 3008, 1692, 60 }, 3008, 1692,
+		};
 }
 
 /* Called only with the streaming callback stopped. */
@@ -340,7 +353,13 @@ static bool select_mode(struct camera *cam, unsigned int width, unsigned int hei
 			continue;
 		if (fps && fps != 30 && fps != mode->output.max_fps)
 			break;
-		cam->mode = mode;
+		cam->mode = *mode;
+		/* A 4096-wide ISP output needs eight more RAW columns. This
+		 * selects the wider 4608x2592 window for front UHD at 30 fps. */
+		if (cam->model->front && mode->output.max_fps == 45 && fps == 30) {
+			cam->mode.capture_width = 4096;
+			cam->mode.capture_height = 2304;
+		}
 		cam->output_width = width;
 		cam->output_height = height;
 		cam->stream_fps = fps ? fps : mode->output.max_fps;
@@ -386,7 +405,7 @@ static bool read_usage(struct camera *cam)
 	/* Single-size loopbacks only report the number of active readers. */
 	cam->usage.width = cam->output_width;
 	cam->usage.height = cam->output_height;
-	cam->usage.fps = cam->mode->output.max_fps;
+	cam->usage.fps = cam->mode.output.max_fps;
 	if (cam->usage.fps == 60) {
 		struct v4l2_streamparm parm = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
 		if (xioctl(cam->fd, VIDIOC_G_PARM, &parm) < 0) {
@@ -427,12 +446,12 @@ static bool open_output(struct camera *cam, unsigned int width, unsigned int hei
 	if (!select_mode(cam, pix->width, pix->height, 0))
 		return false;
 	parm.parm.output.timeperframe.numerator = 1;
-	parm.parm.output.timeperframe.denominator = cam->mode->output.max_fps;
+	parm.parm.output.timeperframe.denominator = cam->mode.output.max_fps;
 	if (xioctl(cam->fd, VIDIOC_S_PARM, &parm) < 0) {
 		perror("configure V4L2 output frame interval");
 		return false;
 	}
-	if (cam->mode->output.max_fps == 60)
+	if (cam->mode.output.max_fps == 60)
 		sub.flags |= CLIENT_USAGE_F_60_30;
 	if (xioctl(cam->fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
 		perror("subscribe to loopback capture usage");
@@ -440,6 +459,22 @@ static bool open_output(struct camera *cam, unsigned int width, unsigned int hei
 	}
 	cam->usage = (struct client_usage){0};
 	return read_usage(cam);
+}
+
+static int register_modes(int fd, struct preview_modes *formats)
+{
+	int ret = xioctl(fd, SET_PREVIEW_MODES, formats);
+
+	if (ret == 0 || errno != ENOTTY)
+		return ret;
+
+	/* Older modules support three sizes and only 30/60 fps. */
+	formats->count = MIN(formats->count, 3U);
+	for (unsigned int i = 0; i < formats->count; i++) {
+		if (formats->modes[i].max_fps == 45)
+			formats->modes[i].max_fps = 30;
+	}
+	return xioctl(fd, SET_PREVIEW_MODES_3, formats);
 }
 
 static bool setup_output(struct camera *cam, unsigned int width, unsigned int height)
@@ -457,7 +492,7 @@ static bool setup_output(struct camera *cam, unsigned int width, unsigned int he
 		formats.modes[i] = mode;
 	}
 	if (cam->usage.capabilities & CLIENT_USAGE_CAP_SAFE_OUTPUT) {
-		if (xioctl(cam->fd, SET_PREVIEW_MODES, &formats) == 0) {
+		if (register_modes(cam->fd, &formats) == 0) {
 			if (map_output(cam, largest)) {
 				/* STREAMON also restores a reader across a writer restart. */
 				if (!read_usage(cam))
@@ -617,28 +652,28 @@ static void set_transform(struct camera *cam, uint8_t transform)
 	/* gltransformation scales along the source axes before rotating in
 	 * the output viewport. Fit both axes with one pixel scale. */
 	bool swap = direction % 2;
-	double fit = MIN((double)(swap ? cam->output_height : cam->output_width) / cam->mode->capture_width,
-			 (double)(swap ? cam->output_width : cam->output_height) / cam->mode->capture_height);
+	double fit = MIN((double)(swap ? cam->output_height : cam->output_width) / cam->mode.capture_width,
+			 (double)(swap ? cam->output_width : cam->output_height) / cam->mode.capture_height);
 	g_object_set(cam->rotate, "rotation-z", 90.0 * direction,
-		     "scale-x", fit * cam->mode->capture_width / cam->output_width,
-		     "scale-y", fit * cam->mode->capture_height / cam->output_height, NULL);
+		     "scale-x", fit * cam->mode.capture_width / cam->output_width,
+		     "scale-y", fit * cam->mode.capture_height / cam->output_height, NULL);
 }
 
 static bool start_camera(struct camera *cam)
 {
 	g_autoptr(GError) error = NULL;
 	g_autoptr(GstElement) source = NULL, sink = NULL;
-	const char *rate = "";
+	char rate[32] = "";
 
 	/* Request the interval at the sensor. Fixed-rate modes use their
 	 * native timing, which can be slightly slower than exactly 30 fps. */
-	if (cam->mode->output.max_fps == 60)
-		rate = cam->stream_fps == 60 ? ",framerate=60/1" : ",framerate=30/1";
+	if (cam->mode.output.max_fps > 30)
+		g_snprintf(rate, sizeof(rate), ",framerate=%u/1", cam->stream_fps);
 
 	/* Keep one frame in flight while the previous GL buffer is copied.
 	 * Pace high-rate and large frames by source timestamp to avoid bursts. */
 	bool parallel = cam->buffers[0].data && !cam->software &&
-		(cam->stream_fps == 60 || cam->output_width * cam->output_height * 2 > PARALLEL_THRESHOLD);
+		(cam->stream_fps > 30 || cam->output_width * cam->output_height * 2 > PARALLEL_THRESHOLD);
 	g_autofree char *gpu = g_strdup_printf(
 		"glupload ! gltransformation name=rotate ortho=true ! "
 		"video/x-raw(memory:GLMemory),width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
@@ -648,7 +683,7 @@ static bool start_camera(struct camera *cam)
 		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u,pixel-aspect-ratio=1/1%s%s ! %s ! "
 		"video/x-raw,format=YUY2,colorimetry=bt601,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
 		"appsink name=out emit-signals=true %s max-buffers=1 drop=true",
-		cam->mode->capture_width, cam->mode->capture_height, cam->software ? "" : ",format=RGBA", rate,
+		cam->mode.capture_width, cam->mode.capture_height, cam->software ? "" : ",format=RGBA", rate,
 		cam->software ? "videoflip name=rotate ! videoscale add-borders=true ! videoconvert" : gpu,
 		cam->output_width, cam->output_height, parallel ? "sync=true processing-deadline=0" : "sync=false");
 	cam->pipeline = gst_parse_launch(description, &error);
