@@ -1,3 +1,10 @@
+marble-device-support (1.0.0-61) UNRELEASED; urgency=medium
+
+  * Retry once after 50 ms when the previous lens still owns the camera
+    pipeline. Keep exponential backoff if the camera remains busy.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Mon, 28 Dec 2026 18:57:52 +0800
+
 marble-device-support (1.0.0-60) UNRELEASED; urgency=medium
 
   * Request 30 or 60 fps directly from libcamera on dual-rate modes.

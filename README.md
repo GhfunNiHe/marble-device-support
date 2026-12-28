@@ -75,7 +75,7 @@ For 30 fps on a 60 fps sensor mode, use the matching Marble libcamera packages (
 | Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 30 fps | — | 1200×1592 |
 | Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 30/60 fps | 30/60 fps | 3472×4616 |
 
-The front camera uses its 2304×1296 readout for 1080p and its 4608×3456 readout for 4K. The latter uses the sensor's remosaic processing and a 16:9 crop. Older front drivers and device trees with only the 2304×1728 mode keep 1080p at 30 fps and 1728×2296 in full mode. The main camera uses 4624×2608 for 4K at up to 60 fps. On older drivers it uses 4624×3472 at 30 fps.
+The front camera uses 2304×1296 for 1080p. For 4K at 30 fps, Linux 7.4.0+marble5 adds a 4608×2592 readout that crops the image to 16:9 in the sensor. With earlier drivers, libcamera crops the 4608×3456 frame when available. Older front drivers and device trees with only the 2304×1728 mode keep 1080p at 30 fps and 1728×2296 in full mode. The main camera uses 4624×2608 for 4K at up to 60 fps. On older drivers it uses 4624×3472 at 30 fps.
 
 The bridge uses GStreamer GL (`gstreamer1.0-gl`) for rotation, scaling and YUYV conversion. It preserves the source aspect ratio with letterboxing as needed. During GPU readback, the frame delivery thread uses the performance cores available to it, then restores its CPU affinity. If the pipeline fails, the bridge retries with software processing at a potentially lower frame rate. Opening a new stream retries the GPU.
 

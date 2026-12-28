@@ -667,27 +667,33 @@ static bool start_camera(struct camera *cam)
 	return gst_element_set_state(cam->pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
 }
 
-static bool bus_failed(struct camera *cam, bool *source_unavailable)
+enum camera_failure {
+	CAMERA_OK,
+	PIPELINE_FAILED,
+	SENSOR_UNAVAILABLE,
+	SENSOR_BUSY,
+};
+
+static enum camera_failure bus_failure(struct camera *cam)
 {
 	g_autoptr(GstMessage) msg = NULL;
 
 	if (!cam->bus)
-		return false;
+		return CAMERA_OK;
 	msg = gst_bus_pop_filtered(cam->bus, GST_MESSAGE_ERROR | GST_MESSAGE_EOS);
 	if (!msg)
-		return false;
+		return CAMERA_OK;
 	if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR) {
 		g_autoptr(GError) error = NULL;
 		gst_message_parse_error(msg, &error, NULL);
-		/* Another lens may still own CAMSS during a quick switch.
-		 * Changing the rotation element cannot make the sensor available. */
-		*source_unavailable = error->domain == GST_RESOURCE_ERROR &&
-			g_strcmp0(GST_OBJECT_NAME(GST_MESSAGE_SRC(msg)), "sensor") == 0;
 		fprintf(stderr, "%s: %s\n", cam->model->id, error->message);
+		if (error->domain == GST_RESOURCE_ERROR &&
+		    g_strcmp0(GST_OBJECT_NAME(GST_MESSAGE_SRC(msg)), "sensor") == 0)
+			return error->code == GST_RESOURCE_ERROR_BUSY ? SENSOR_BUSY : SENSOR_UNAVAILABLE;
 	} else {
 		fprintf(stderr, "%s: camera stream ended\n", cam->model->id);
 	}
-	return true;
+	return PIPELINE_FAILED;
 }
 
 static void stop_camera(struct camera *cam)
@@ -798,14 +804,14 @@ static bool resize_idle_output(struct camera *cam)
 static int run(struct camera *cam, int signal_fd)
 {
 	struct rotation rotation = { .fd = -1 };
-	int backoff = 1;
+	int backoff = 0;
 	gint64 wake = 0;
 	gint64 next_resize = 0;
 
 	for (;;) {
 		GPollFD bus_fd = { .fd = -1 };
 		gint64 now = g_get_monotonic_time();
-		bool failed = false, source_unavailable = false;
+		enum camera_failure failure = CAMERA_OK;
 
 		if (now >= rotation.next_check)
 			check_session(&rotation, cam);
@@ -816,27 +822,37 @@ static int run(struct camera *cam, int signal_fd)
 		}
 		if (cam->usage.count && now >= wake) {
 			if (!cam->pipeline) {
-				failed = !start_camera(cam);
-				if (failed)
-					bus_failed(cam, &source_unavailable);
+				if (!start_camera(cam)) {
+					failure = bus_failure(cam);
+					if (failure == CAMERA_OK)
+						failure = PIPELINE_FAILED;
+				}
 			} else if (!atomic_exchange(&cam->received_frame, false)) {
 				fprintf(stderr, "%s: no complete frame in 10 seconds\n", cam->model->id);
-				failed = true;
+				failure = PIPELINE_FAILED;
 			} else {
-				backoff = 1;
+				backoff = 0;
 			}
 			wake = now + 10 * G_USEC_PER_SEC;
 		}
-		if (!failed)
-			failed = bus_failed(cam, &source_unavailable);
-		if (failed) {
+		if (failure == CAMERA_OK)
+			failure = bus_failure(cam);
+		if (failure != CAMERA_OK) {
 			stop_camera(cam);
-			if (!cam->software && !source_unavailable) {
+			if (!cam->software && failure == PIPELINE_FAILED) {
 				fprintf(stderr, "%s: retrying with software rotation\n", cam->path);
 				cam->software = true;
 			}
-			wake = g_get_monotonic_time() + backoff * G_USEC_PER_SEC;
-			backoff = MIN(backoff * 2, 30);
+			/* The previous lens may still be releasing CAMSS. Give it one
+			 * short retry, then use normal backoff for persistent contention. */
+			if (failure == SENSOR_BUSY && !backoff) {
+				wake = g_get_monotonic_time() + 50000;
+				backoff = 1;
+			} else {
+				backoff = MAX(backoff, 1);
+				wake = g_get_monotonic_time() + backoff * G_USEC_PER_SEC;
+				backoff = MIN(backoff * 2, 30);
+			}
 		}
 		if (cam->bus)
 			gst_bus_get_pollfd(cam->bus, &bus_fd);
@@ -867,7 +883,7 @@ static int run(struct camera *cam, int signal_fd)
 		if (fds[3].revents) {
 			read_rotation(&rotation, cam);
 			next_resize = 0;
-			if (!cam->pipeline && backoff == 1)
+			if (!cam->pipeline && !backoff)
 				wake = 0;
 		}
 		if (fds[0].revents & POLLPRI) {
@@ -881,7 +897,7 @@ static int run(struct camera *cam, int signal_fd)
 			if (was_active && (!active || changed)) {
 				stop_camera(cam);
 				next_resize = 0;
-				backoff = 1;
+				backoff = 0;
 			}
 			if (active && (!was_active || changed)) {
 				if (!select_mode(cam, cam->usage.width, cam->usage.height, cam->usage.fps))
