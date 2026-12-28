@@ -1,3 +1,11 @@
+marble-device-support (1.0.0-57) UNRELEASED; urgency=medium
+
+  * Rotate, scale and convert camera previews to YUYV using OpenGL ES.
+    Use the available performance cores during GL buffer readback and
+    keep software processing available if the GPU pipeline fails.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Mon, 28 Dec 2026 12:48:00 +0800
+
 marble-device-support (1.0.0-55) UNRELEASED; urgency=medium
 
   * Republish idle PipeWire cameras when the bridge changes their frame

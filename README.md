@@ -64,14 +64,16 @@ systemctl --user enable --now marble-camera-rotation.service
 
 The V4L2 and PipeWire bridges default to 1080p YUYV for all four cameras (`1080×1920` in portrait, `1920×1080` in landscape), preserving source aspect ratio with letterboxing as needed.
 
-With `linux-xiaomi-marble` `7.3.9+marble6` or later, the rear main and ultrawide 1080p nodes advertise 60 fps by default alongside 30 fps (so clients capped at 30 fps, such as GNOME Snapshot, can negotiate it without affecting subsequent 60 fps clients). Front, macro, and any sensors without a native 1080p mode advertise 30 fps. The table below lists measured throughput at the preferred rates.
+With `linux-xiaomi-marble` `7.3.9+marble6` or later, the rear main and ultrawide 1080p nodes advertise 60 fps by default alongside 30 fps (so clients capped at 30 fps, such as GNOME Snapshot, can negotiate it without affecting subsequent 60 fps clients). Front, macro, and any sensors without a native 1080p mode advertise 30 fps. The 1080p rates below were measured through PipeWire with `marble-device-support 1.0.0-57`. Full-mode rates come from earlier builds.
 
 | Camera | Sensor | V4L2 device | 1080p mode | Full mode |
 | --- | --- | --- | --- | --- |
-| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | ~42–61 fps | `2464×3272` (~21 fps) |
+| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | ~60 fps | `2464×3272` (~21 fps) |
 | Marble Front | Samsung S5K3P9 | `/dev/video41` | ~30 fps | `1728×2296` (~30 fps) |
 | Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | ~30 fps | `1200×1592` (~30 fps) |
 | Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | ~60 fps | `3472×4616` (~9 fps) |
+
+The bridge uses GStreamer GL (`gstreamer1.0-gl`) for rotation, scaling and YUYV conversion. During GPU readback, the frame delivery thread uses the performance cores available to it, then restores its CPU affinity. If the pipeline fails, the bridge retries with software processing at a potentially lower frame rate. Opening a new stream retries the GPU.
 
 Full mode switches each camera to the highest resolution currently exposed by its sensor driver and the software ISP (one active format per node). To switch modes, close camera clients, set `Environment=MARBLE_CAMERA_MODE=full` (or `1080p`) via `sudo systemctl edit marble-camera.service`, then restart the stack in order:
 
@@ -86,7 +88,8 @@ systemctl --user start wireplumber
 * Active captures rotate within their negotiated frame size. To use the new dimensions on the same lens, switch away and back or reopen the camera. Without an active Wayland session, outputs default to portrait. Stop the `marble-camera-rotation.service` user unit to lock portrait orientation. It restarts automatically after a Wayland compositor disconnects.
 * WirePlumber publishes the processed loopbacks and hides raw libcamera nodes from desktop camera pickers. Direct `cam` and `qcam` access remains available after closing apps using the loopbacks.
 * The rear main camera (OV64B40) requires a kernel with the driver enabled (otherwise `/dev/video43` stays output-only). The driver exposes `4624×3472` (2×2 binned) and `1920×1080` (4×4 binned) RAW10 modes.
-* On Debian Forky and Sid with Marble libcamera 0.8.0, the rear main camera focuses continuously by default, including through V4L2 and PipeWire. Direct libcamera clients can also trigger a single scan or pause continuous autofocus. With `0.8.0-4+marble9`, a typical scan took 1.2 seconds at 60 fps. A change in contrast during a scan may trigger one retry. The GT9764 search range is limited to positions 306–434 on the V4L2 `focus_absolute` scale pending distance calibration. The other three cameras have fixed focus.
+* The rear main camera uses continuous autofocus by default with the Marble libcamera 0.8 builds for Debian and 0.7 builds for Ubuntu. This also works through V4L2 and PipeWire. Direct libcamera clients can trigger a single scan or pause continuous autofocus. The other three cameras have fixed focus.
+* With `0.8.0-4+marble11` on Debian and `0.7.0-1ubuntu2+marble9` on Ubuntu, the main camera measures contrast at the centre of scaled previews and searches positions 360–720 on the GT9764 `focus_absolute` scale to cover closer subjects. The lens holds its position when the camera opens in darkness. Continuous autofocus resumes when the scene brightens. These positions are actuator settings. Manual focus in metres requires separate calibration.
 * For an upright front camera, use the unflipped GRBG S5K3P9 driver (`linux-xiaomi-marble` `7.3.9+marble4` or later).
 * udev starts `marble-camera.service`. A single multi-call executable runs the supervisor, per-camera workers, and the Wayland orientation service, releasing each sensor when its last reader disconnects.
 * Direct libcamera clients (such as Plasma Camera) bypass the orientation service and handle rotation themselves.

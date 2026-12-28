@@ -11,6 +11,7 @@
 #include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -62,7 +63,8 @@ struct camera {
 	int fd;
 	const char *path;
 	GstElement *pipeline;
-	GstElement *flip;
+	GstElement *rotate;
+	bool software;
 	uint8_t transform;
 	GstBus *bus;
 	atomic_bool received_frame;
@@ -275,6 +277,23 @@ static void notify_device(int fd)
 		close(event_fd);
 }
 
+/* Reading a 1080p GL pixel buffer on Marble's A510 cores takes longer
+ * than a frame. Limit only the readback to the allowed A710/X2 cores.
+ * GStreamer can reuse this thread after the stream stops. */
+static bool begin_readback(cpu_set_t *saved)
+{
+	cpu_set_t fast;
+
+	if (sched_getaffinity(0, sizeof(*saved), saved) < 0)
+		return false;
+	fast = *saved;
+	for (int cpu = 0; cpu < 4; cpu++)
+		CPU_CLR(cpu, &fast);
+	if (CPU_EQUAL(&fast, saved) || !CPU_COUNT(&fast))
+		return false;
+	return sched_setaffinity(0, sizeof(fast), &fast) == 0;
+}
+
 static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 {
 	struct camera *cam = data;
@@ -308,6 +327,9 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 	if (stride >= (gint)row_size && offset <= map.size &&
 	    (guint64)stride * (height - 1) + row_size <= map.size - offset) {
 		const uint8_t *frame = map.data + offset;
+		cpu_set_t saved;
+		bool restore = !cam->software && begin_readback(&saved);
+
 		if ((unsigned int)stride != row_size) {
 			for (unsigned int y = 0; y < height; y++)
 				memcpy(cam->packed + y * row_size,
@@ -315,6 +337,8 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 			frame = cam->packed;
 		}
 		published = publish(cam->fd, frame, frame_size);
+		if (restore && sched_setaffinity(0, sizeof(saved), &saved) < 0)
+			perror("restore camera thread affinity");
 	} else {
 		fprintf(stderr, "Incomplete or unsupported YUY2 buffer layout\n");
 	}
@@ -331,8 +355,21 @@ static void set_transform(struct camera *cam, uint8_t transform)
 	GstVideoOrientationMethod direction = (cam->model->portrait + turn) % 4;
 
 	cam->transform = transform;
-	if (cam->flip)
-		g_object_set(cam->flip, "video-direction", direction, NULL);
+	if (!cam->rotate)
+		return;
+	if (cam->software) {
+		g_object_set(cam->rotate, "video-direction", direction, NULL);
+		return;
+	}
+
+	/* gltransformation scales along the source axes before rotating in
+	 * the output viewport. Fit both axes with one pixel scale. */
+	bool swap = direction % 2;
+	double fit = MIN((double)(swap ? cam->output_height : cam->output_width) / cam->capture_width,
+			 (double)(swap ? cam->output_width : cam->output_height) / cam->capture_height);
+	g_object_set(cam->rotate, "rotation-z", 90.0 * direction,
+		     "scale-x", fit * cam->capture_width / cam->output_width,
+		     "scale-y", fit * cam->capture_height / cam->output_height, NULL);
 }
 
 static bool start_camera(struct camera *cam)
@@ -349,12 +386,16 @@ static bool start_camera(struct camera *cam)
 			" ! video/x-raw,framerate=30/1";
 
 	/* Loopback clients keep their negotiated frame size across display turns. */
+	g_autofree char *gpu = g_strdup_printf(
+		"glupload ! gltransformation name=rotate ortho=true ! "
+		"video/x-raw(memory:GLMemory),width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
+		"glcolorconvert ! gldownload", cam->output_width, cam->output_height);
 	g_autofree char *description = g_strdup_printf(
-		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u,pixel-aspect-ratio=1/1%s ! "
-		"videoflip name=rotate ! videoscale add-borders=true ! videoconvert ! "
+		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u,pixel-aspect-ratio=1/1%s%s ! %s ! "
 		"video/x-raw,format=YUY2,colorimetry=bt601,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
 		"appsink name=out emit-signals=true sync=false max-buffers=1 drop=true",
-		cam->capture_width, cam->capture_height, rate,
+		cam->capture_width, cam->capture_height, cam->software ? "" : ",format=RGBA", rate,
+		cam->software ? "videoflip name=rotate ! videoscale add-borders=true ! videoconvert" : gpu,
 		cam->output_width, cam->output_height);
 	cam->pipeline = gst_parse_launch(description, &error);
 	if (error || !cam->pipeline) {
@@ -362,7 +403,7 @@ static bool start_camera(struct camera *cam)
 		return false;
 	}
 	source = gst_bin_get_by_name(GST_BIN(cam->pipeline), "sensor");
-	cam->flip = gst_bin_get_by_name(GST_BIN(cam->pipeline), "rotate");
+	cam->rotate = gst_bin_get_by_name(GST_BIN(cam->pipeline), "rotate");
 	set_transform(cam, cam->transform);
 	sink = gst_bin_get_by_name(GST_BIN(cam->pipeline), "out");
 	g_object_set(source, "camera-name", cam->model->id, NULL);
@@ -399,7 +440,7 @@ static void stop_camera(struct camera *cam)
 		gst_clear_object(&cam->pipeline);
 	}
 	gst_clear_object(&cam->bus);
-	gst_clear_object(&cam->flip);
+	gst_clear_object(&cam->rotate);
 }
 
 static bool read_usage(struct camera *cam, bool *active)
@@ -557,6 +598,10 @@ static int run(struct camera *cam, int signal_fd)
 			failed = bus_failed(cam);
 		if (failed) {
 			stop_camera(cam);
+			if (!cam->software) {
+				fprintf(stderr, "%s: retrying with software rotation\n", cam->path);
+				cam->software = true;
+			}
 			wake = g_get_monotonic_time() + backoff * G_USEC_PER_SEC;
 			backoff = MIN(backoff * 2, 30);
 		}
@@ -604,6 +649,7 @@ static int run(struct camera *cam, int signal_fd)
 				backoff = 1;
 			}
 			if (active && (!was_active || previous_fps != cam->stream_fps)) {
+				cam->software = false;
 				/* Bound initial orientation lookup so a stalled session cannot block capture. */
 				wake = rotation.fd >= 0 && !rotation.received ? g_get_monotonic_time() + 250000 : 0;
 			}
@@ -633,6 +679,10 @@ int marble_camera_main(int argc, char **argv)
 		perror("signalfd");
 		return 1;
 	}
+	/* The system worker has no desktop display connection. */
+	g_setenv("GST_GL_WINDOW", "surfaceless", FALSE);
+	g_setenv("GST_GL_PLATFORM", "egl", FALSE);
+	g_setenv("GST_GL_API", "gles2", FALSE);
 	gst_init(NULL, NULL);
 	cam.path = argv[1];
 	cam.fd = -1;
