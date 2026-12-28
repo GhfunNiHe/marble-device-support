@@ -33,18 +33,39 @@
 
 #include "marble-camera.h"
 
-/* Marble extends the 0.15.4 reader count with a capability word.
+/* Marble extends the 0.15.4 reader count with capabilities and the selected mode.
  * Older loopbacks zero the rest of the event payload. */
 struct client_usage {
 	uint32_t count;
 	uint32_t capabilities;
+	uint32_t width, height, fps;
 };
 #define CLIENT_USAGE_CAP_SAFE_OUTPUT (1U << 0)
 #define CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08e00000 + 1)
 /* Opt into the Marble loopback's two discrete preview intervals. */
 #define CLIENT_USAGE_F_60_30 (1U << 31)
-#define PREVIEW_WIDTH 1080
-#define PREVIEW_HEIGHT 1920
+
+/* Private producer interface. Readers use standard V4L2 format negotiation. */
+struct preview_mode {
+	uint32_t width, height, max_fps;
+};
+
+struct preview_modes {
+	uint32_t count;
+	struct preview_mode modes[3];
+};
+#define SET_PREVIEW_MODES _IOW('V', BASE_VIDIOC_PRIVATE, struct preview_modes)
+
+struct camera_mode {
+	struct preview_mode output;
+	unsigned int capture_width, capture_height;
+};
+
+#define PARALLEL_THRESHOLD (8 * 1024 * 1024)
+#define PREVIEW_WIDTH 1920
+#define PREVIEW_HEIGHT 1080
+#define UHD_WIDTH 3840
+#define UHD_HEIGHT 2160
 
 static const struct camera_model {
 	const char *label;
@@ -52,7 +73,7 @@ static const struct camera_model {
 	GstVideoOrientationMethod portrait;
 	unsigned int full_width;
 	unsigned int full_height;
-	bool preview_60fps;
+	bool native_1080p;
 	bool front;
 } cameras[] = {
 	{ "Marble Rear Ultrawide", "/base/soc@0/cci@ac15000/i2c-bus@0/camera@1a",
@@ -88,13 +109,11 @@ struct camera {
 	uint8_t transform;
 	GstBus *bus;
 	atomic_bool received_frame;
-	unsigned int capture_width;
-	unsigned int capture_height;
-	unsigned int portrait_width;
-	unsigned int portrait_height;
+	struct camera_mode modes[3];
+	unsigned int n_modes;
+	const struct camera_mode *mode;
 	unsigned int output_width;
 	unsigned int output_height;
-	unsigned int max_fps;
 	unsigned int stream_fps;
 	struct client_usage usage;
 	uint8_t *packed;
@@ -216,7 +235,7 @@ static bool publish_mapped(struct camera *cam, const uint8_t *frame, size_t size
 		return false;
 	}
 	uint8_t *dest = cam->buffers[b.index].data;
-	if (frame == cam->packed)
+	if (size <= PARALLEL_THRESHOLD || frame == cam->packed)
 		memcpy(dest, frame, size);
 	else
 		copy_frame(&cam->copy, dest, frame, size);
@@ -249,7 +268,7 @@ static bool publish_black(struct camera *cam)
 	return publish_frame(cam, cam->packed, frame_size);
 }
 
-static bool has_1080p_mode(const struct camera *cam)
+static bool has_sensor_mode(const struct camera *cam, unsigned int width, unsigned int height)
 {
 	g_autofree char *path = marble_camera_sensor_path(cam->path);
 	struct v4l2_subdev_mbus_code_enum code = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
@@ -257,14 +276,13 @@ static bool has_1080p_mode(const struct camera *cam)
 	int fd = path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
 	bool found = false;
 
-	/* Both preview sensors expose a single RAW code on pad 0. Older
-	 * OV64B40 drivers only expose the slower 4624x3472 mode. */
+	/* Marble sensors expose a single RAW code on pad 0. */
 	if (fd < 0)
 		return false;
 	if (xioctl(fd, VIDIOC_SUBDEV_ENUM_MBUS_CODE, &code) == 0) {
 		size.code = code.code;
 		while (xioctl(fd, VIDIOC_SUBDEV_ENUM_FRAME_SIZE, &size) == 0) {
-			if (size.min_width == PREVIEW_HEIGHT && size.min_height == PREVIEW_WIDTH) {
+			if (size.min_width == width && size.min_height == height) {
 				found = true;
 				break;
 			}
@@ -275,29 +293,62 @@ static bool has_1080p_mode(const struct camera *cam)
 	return found;
 }
 
-static void select_mode(struct camera *cam)
+/* Keep the ISP input and output in landscape order. Only the loopback
+ * dimensions follow the current display orientation. */
+static void build_modes(struct camera *cam)
 {
-	const char *mode = g_getenv("MARBLE_CAMERA_MODE");
-	bool full = g_strcmp0(mode, "full") == 0;
+	unsigned int width = cam->model->full_width, height = cam->model->full_height;
+	struct camera_mode preview = {
+		{ PREVIEW_WIDTH, PREVIEW_HEIGHT, 30 }, width, height,
+	};
 
-	/* Keep a previous explicit full-resolution override for the main lens. */
-	if (!mode && cam->model == &cameras[G_N_ELEMENTS(cameras) - 1])
-		full = g_strcmp0(g_getenv("MARBLE_MAIN_CAMERA_MODE"), "full") == 0;
-	if (mode && *mode && !full && strcmp(mode, "1080p"))
-		fprintf(stderr, "Unknown camera mode '%s'; using 1080p\n", mode);
-
-	cam->capture_width = cam->model->full_width;
-	cam->capture_height = cam->model->full_height;
-	cam->max_fps = 30;
-	if (!full && cam->model->preview_60fps) {
-		/* The software ISP crops eight columns from these 1920x1080 modes. */
-		cam->capture_width = 1912;
-		cam->capture_height = PREVIEW_WIDTH;
-		if (has_1080p_mode(cam))
-			cam->max_fps = 60;
+	if (cam->model->front && has_sensor_mode(cam, 2304, 1296)) {
+		preview.capture_width = PREVIEW_WIDTH;
+		preview.capture_height = PREVIEW_HEIGHT;
+		preview.output.max_fps = 60;
+	} else if (cam->model->native_1080p) {
+		/* The software ISP reserves eight columns for packed RAW10. */
+		preview.capture_width = 1912;
+		preview.capture_height = PREVIEW_HEIGHT;
+		if (has_sensor_mode(cam, 1920, 1080))
+			preview.output.max_fps = 60;
 	}
-	cam->portrait_width = full ? cam->capture_height : PREVIEW_WIDTH;
-	cam->portrait_height = full ? cam->capture_width : PREVIEW_HEIGHT;
+	cam->modes[cam->n_modes++] = preview;
+
+	if (cam->model->front && has_sensor_mode(cam, 4608, 3456)) {
+		width = 4600;
+		height = 3456;
+	}
+	if (width >= UHD_WIDTH && height >= UHD_HEIGHT) {
+		/* The simple pipeline picks the smallest readout covering UHD. */
+		bool fast = !cam->model->front && has_sensor_mode(cam, 4624, 2608);
+		cam->modes[cam->n_modes++] = (struct camera_mode) {
+			{ UHD_WIDTH, UHD_HEIGHT, fast ? 60 : 30 }, UHD_WIDTH, UHD_HEIGHT,
+		};
+	}
+	cam->modes[cam->n_modes++] = (struct camera_mode) {
+		{ width, height, 30 }, width, height,
+	};
+}
+
+/* Called only with the streaming callback stopped. */
+static bool select_mode(struct camera *cam, unsigned int width, unsigned int height, unsigned int fps)
+{
+	for (unsigned int i = 0; i < cam->n_modes; i++) {
+		const struct camera_mode *mode = &cam->modes[i];
+		if (mode->output.width != MAX(width, height) || mode->output.height != MIN(width, height))
+			continue;
+		if (fps && fps != 30 && fps != mode->output.max_fps)
+			break;
+		cam->mode = mode;
+		cam->output_width = width;
+		cam->output_height = height;
+		cam->stream_fps = fps ? fps : mode->output.max_fps;
+		cam->packed = g_realloc(cam->packed, width * height * 2);
+		return true;
+	}
+	fprintf(stderr, "%s: unsupported YUYV output %ux%u at %u fps\n", cam->path, width, height, fps);
+	return false;
 }
 
 static struct v4l2_format output_format(unsigned int width, unsigned int height)
@@ -329,8 +380,14 @@ static bool read_usage(struct camera *cam)
 		perror("read v4l2loopback capture usage");
 		return false;
 	}
-	cam->stream_fps = cam->max_fps;
-	if (cam->usage.count && cam->max_fps == 60) {
+	if (!cam->usage.count || (cam->buffers[0].data && cam->usage.width))
+		return true;
+
+	/* Single-size loopbacks only report the number of active readers. */
+	cam->usage.width = cam->output_width;
+	cam->usage.height = cam->output_height;
+	cam->usage.fps = cam->mode->output.max_fps;
+	if (cam->usage.fps == 60) {
 		struct v4l2_streamparm parm = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
 		if (xioctl(cam->fd, VIDIOC_G_PARM, &parm) < 0) {
 			perror("read negotiated V4L2 frame interval");
@@ -338,7 +395,7 @@ static bool read_usage(struct camera *cam)
 		}
 		struct v4l2_fract tpf = parm.parm.output.timeperframe;
 		if (tpf.numerator == 1 && tpf.denominator == 30)
-			cam->stream_fps = 30;
+			cam->usage.fps = 30;
 	}
 	return true;
 }
@@ -367,40 +424,62 @@ static bool open_output(struct camera *cam, unsigned int width, unsigned int hei
 		fprintf(stderr, "%s did not accept tightly packed YUYV\n", cam->path);
 		return false;
 	}
-	cam->output_width = pix->width;
-	cam->output_height = pix->height;
+	if (!select_mode(cam, pix->width, pix->height, 0))
+		return false;
 	parm.parm.output.timeperframe.numerator = 1;
-	parm.parm.output.timeperframe.denominator = cam->max_fps;
+	parm.parm.output.timeperframe.denominator = cam->mode->output.max_fps;
 	if (xioctl(cam->fd, VIDIOC_S_PARM, &parm) < 0) {
 		perror("configure V4L2 output frame interval");
 		return false;
 	}
-	if (cam->max_fps == 60)
+	if (cam->mode->output.max_fps == 60)
 		sub.flags |= CLIENT_USAGE_F_60_30;
 	if (xioctl(cam->fd, VIDIOC_SUBSCRIBE_EVENT, &sub) < 0) {
 		perror("subscribe to loopback capture usage");
 		return false;
 	}
-	cam->packed = g_realloc(cam->packed, pix->sizeimage);
 	cam->usage = (struct client_usage){0};
 	return read_usage(cam);
 }
 
 static bool setup_output(struct camera *cam, unsigned int width, unsigned int height)
 {
+	struct preview_modes formats = { .count = cam->n_modes };
+	size_t largest = 0;
+
 	if (!open_output(cam, width, height))
 		return false;
-	/* Above the front camera's full resolution, single-core readback can
-	 * exceed the frame budget. Use a fresh write() fd after a failed REQBUFS. */
-	size_t size = cam->output_width * cam->output_height * 2;
-	if (size > 8 * 1024 * 1024 && (cam->usage.capabilities & CLIENT_USAGE_CAP_SAFE_OUTPUT) &&
-	    !map_output(cam, size)) {
-		close_output(cam);
-		if (!open_output(cam, width, height))
-			return false;
+	for (unsigned int i = 0; i < formats.count; i++) {
+		struct preview_mode mode = cam->modes[i].output;
+		largest = MAX(largest, mode.width * mode.height * 2);
+		if (cam->output_width < cam->output_height)
+			mode = (struct preview_mode){ mode.height, mode.width, mode.max_fps };
+		formats.modes[i] = mode;
 	}
-	/* Prime exclusive_caps once. Readers wait for the next frame. */
-	return publish_black(cam);
+	if (cam->usage.capabilities & CLIENT_USAGE_CAP_SAFE_OUTPUT) {
+		if (xioctl(cam->fd, SET_PREVIEW_MODES, &formats) == 0) {
+			if (map_output(cam, largest)) {
+				/* STREAMON also restores a reader across a writer restart. */
+				if (!read_usage(cam))
+					return false;
+				return !cam->usage.count || select_mode(cam, cam->usage.width,
+								       cam->usage.height, cam->usage.fps);
+			}
+			/* A failed REQBUFS or mmap needs a fresh descriptor for write(). */
+			fprintf(stderr, "%s: cannot map camera buffers, using one size\n", cam->path);
+			close_output(cam);
+			if (!open_output(cam, width, height))
+				return false;
+		} else if (errno != ENOTTY) {
+			perror("register V4L2 camera sizes, using one size");
+		}
+	}
+	/* A write starts the stream on older loopbacks. */
+	if (!publish_black(cam) || !read_usage(cam))
+		return false;
+	if (cam->usage.count)
+		cam->stream_fps = cam->usage.fps;
+	return true;
 }
 
 static bool select_camera(struct camera *cam)
@@ -427,7 +506,7 @@ static bool select_camera(struct camera *cam)
 		fprintf(stderr, "Unrecognized camera output '%s' (%s)\n", cap.card, cap.driver);
 		return false;
 	}
-	select_mode(cam);
+	build_modes(cam);
 	return true;
 }
 
@@ -538,11 +617,11 @@ static void set_transform(struct camera *cam, uint8_t transform)
 	/* gltransformation scales along the source axes before rotating in
 	 * the output viewport. Fit both axes with one pixel scale. */
 	bool swap = direction % 2;
-	double fit = MIN((double)(swap ? cam->output_height : cam->output_width) / cam->capture_width,
-			 (double)(swap ? cam->output_width : cam->output_height) / cam->capture_height);
+	double fit = MIN((double)(swap ? cam->output_height : cam->output_width) / cam->mode->capture_width,
+			 (double)(swap ? cam->output_width : cam->output_height) / cam->mode->capture_height);
 	g_object_set(cam->rotate, "rotation-z", 90.0 * direction,
-		     "scale-x", fit * cam->capture_width / cam->output_width,
-		     "scale-y", fit * cam->capture_height / cam->output_height, NULL);
+		     "scale-x", fit * cam->mode->capture_width / cam->output_width,
+		     "scale-y", fit * cam->mode->capture_height / cam->output_height, NULL);
 }
 
 static bool start_camera(struct camera *cam)
@@ -553,14 +632,15 @@ static bool start_camera(struct camera *cam)
 
 	/* Some sensors still deliver 60 frames/s with 30/1 source caps.
 	 * Start pacing at the first frame to avoid catching up after sensor startup. */
-	if (cam->max_fps == 60)
+	if (cam->mode->output.max_fps == 60)
 		rate = cam->stream_fps == 60 ? ",framerate=60/1" :
 			" ! videorate drop-only=true max-rate=30 skip-to-first=true"
 			" ! video/x-raw,framerate=30/1";
 
 	/* Keep one frame in flight while the previous GL buffer is copied.
-	 * Pace these large frames by source timestamp to avoid bursts. */
-	bool parallel = cam->buffers[0].data && !cam->software;
+	 * Pace high-rate and large frames by source timestamp to avoid bursts. */
+	bool parallel = cam->buffers[0].data && !cam->software &&
+		(cam->stream_fps == 60 || cam->output_width * cam->output_height * 2 > PARALLEL_THRESHOLD);
 	g_autofree char *gpu = g_strdup_printf(
 		"glupload ! gltransformation name=rotate ortho=true ! "
 		"video/x-raw(memory:GLMemory),width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
@@ -570,7 +650,7 @@ static bool start_camera(struct camera *cam)
 		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u,pixel-aspect-ratio=1/1%s%s ! %s ! "
 		"video/x-raw,format=YUY2,colorimetry=bt601,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
 		"appsink name=out emit-signals=true %s max-buffers=1 drop=true",
-		cam->capture_width, cam->capture_height, cam->software ? "" : ",format=RGBA", rate,
+		cam->mode->capture_width, cam->mode->capture_height, cam->software ? "" : ",format=RGBA", rate,
 		cam->software ? "videoflip name=rotate ! videoscale add-borders=true ! videoconvert" : gpu,
 		cam->output_width, cam->output_height, parallel ? "sync=true processing-deadline=0" : "sync=false");
 	cam->pipeline = gst_parse_launch(description, &error);
@@ -701,8 +781,8 @@ static bool output_needs_resize(const struct camera *cam)
 static bool resize_idle_output(struct camera *cam)
 {
 	bool landscape = cam->transform % 2;
-	unsigned int width = landscape ? cam->portrait_height : cam->portrait_width;
-	unsigned int height = landscape ? cam->portrait_width : cam->portrait_height;
+	unsigned int width = landscape ? PREVIEW_WIDTH : PREVIEW_HEIGHT;
+	unsigned int height = landscape ? PREVIEW_HEIGHT : PREVIEW_WIDTH;
 	struct v4l2_format fmt = output_format(width, height);
 
 	/* STREAMOFF can precede the reader releasing its format and buffers. */
@@ -794,17 +874,20 @@ static int run(struct camera *cam, int signal_fd)
 		}
 		if (fds[0].revents & POLLPRI) {
 			bool was_active = cam->usage.count != 0;
-			unsigned int previous_fps = cam->stream_fps;
 			if (!read_usage(cam))
 				return 1;
 			bool active = cam->usage.count != 0;
 			/* A fast reopen can coalesce stop and start into one usage event. */
-			if (was_active && (!active || previous_fps != cam->stream_fps)) {
+			bool changed = cam->usage.width != cam->output_width ||
+				cam->usage.height != cam->output_height || cam->usage.fps != cam->stream_fps;
+			if (was_active && (!active || changed)) {
 				stop_camera(cam);
 				next_resize = 0;
 				backoff = 1;
 			}
-			if (active && (!was_active || previous_fps != cam->stream_fps)) {
+			if (active && (!was_active || changed)) {
+				if (!select_mode(cam, cam->usage.width, cam->usage.height, cam->usage.fps))
+					return 1;
 				cam->software = false;
 				/* Bound initial orientation lookup so a stalled session cannot block capture. */
 				wake = rotation.fd >= 0 && !rotation.received ? g_get_monotonic_time() + 250000 : 0;
@@ -842,7 +925,7 @@ int marble_camera_main(int argc, char **argv)
 	gst_init(NULL, NULL);
 	cam.path = argv[1];
 	cam.fd = -1;
-	if (select_camera(&cam) && setup_output(&cam, cam.portrait_width, cam.portrait_height)) {
+	if (select_camera(&cam) && setup_output(&cam, PREVIEW_HEIGHT, PREVIEW_WIDTH)) {
 		notify_device(cam.fd);
 		result = run(&cam, signal_fd);
 		stop_camera(&cam);

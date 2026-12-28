@@ -1,3 +1,15 @@
+marble-device-support (1.0.0-59) UNRELEASED; urgency=medium
+
+  * Let V4L2 and PipeWire clients choose the resolution on each camera
+    with the Marble 7.4 loopback update. Replace the service-level mode
+    overrides and keep 1080p as the default.
+  * Offer 4K on the main and front cameras at the rates supported by
+    their sensor drivers. Use the front camera's widescreen mode for
+    1080p at 60 or 30 fps and its 4608x3456 readout for full resolution
+    when available.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Mon, 28 Dec 2026 14:45:00 +0800
+
 marble-device-support (1.0.0-58) UNRELEASED; urgency=medium
 
   * Copy full-resolution main and ultrawide frames into mapped loopback

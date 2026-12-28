@@ -62,34 +62,27 @@ systemctl --user enable --now marble-camera-rotation.service
 
 ### Cameras
 
-The V4L2 and PipeWire bridges default to 1080p YUYV for all four cameras (`1080×1920` in portrait, `1920×1080` in landscape), preserving source aspect ratio with letterboxing as needed.
+Each lens offers its available sizes on one V4L2 device and one PipeWire source. Choose the resolution and frame rate in your camera app if it provides those settings. Other apps choose automatically. The first format is 1080p YUYV (`1080×1920` in portrait, `1920×1080` in landscape). To check the main camera's available formats, run `v4l2-ctl -d /dev/video43 --list-formats-ext`.
 
-With `linux-xiaomi-marble` `7.3.9+marble6` or later, the rear main and ultrawide 1080p nodes advertise 60 fps by default alongside 30 fps (so clients capped at 30 fps, such as GNOME Snapshot, can negotiate it without affecting subsequent 60 fps clients). Front, macro, and any sensors without a native 1080p mode advertise 30 fps. The table shows approximate PipeWire rates with `marble-device-support 1.0.0-58` and the Marble loopback module with capture buffer protection.
+The table shows portrait sizes with `marble-device-support 1.0.0-59` and the Marble 7.4 sensor, device tree and loopback updates. In landscape, swap the width and height. Where two rates are listed, the default is 60 fps. An application can request 30 fps without changing the default for the next session.
 
-| Camera | Sensor | V4L2 device | 1080p mode | Full mode |
-| --- | --- | --- | --- | --- |
-| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | ~60 fps | `2464×3272` (~30 fps) |
-| Marble Front | Samsung S5K3P9 | `/dev/video41` | ~30 fps | `1728×2296` (~30 fps) |
-| Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | ~30 fps | `1200×1592` (~30 fps) |
-| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | ~60 fps | `3472×4616` (~30 fps) |
+| Camera | Sensor | V4L2 device | 1080p | 4K (2160×3840) | Full resolution at 30 fps |
+| --- | --- | --- | --- | --- | --- |
+| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | 30/60 fps | — | 2464×3272 |
+| Marble Front | Samsung S5K3P9 | `/dev/video41` | 30/60 fps | 30 fps | 3456×4600 |
+| Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | 30 fps | — | 1200×1592 |
+| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | 30/60 fps | 30/60 fps | 3472×4616 |
 
-The bridge uses GStreamer GL (`gstreamer1.0-gl`) for rotation, scaling and YUYV conversion. During GPU readback, the frame delivery thread uses the performance cores available to it, then restores its CPU affinity. If the pipeline fails, the bridge retries with software processing at a potentially lower frame rate. Opening a new stream retries the GPU.
+The front camera uses its 2304×1296 readout for 1080p and its 4608×3456 readout for 4K. The latter uses the sensor's remosaic processing and a 16:9 crop. Older front drivers and device trees with only the 2304×1728 mode keep 1080p at 30 fps and 1728×2296 in full mode. The main camera uses 4624×2608 for 4K at up to 60 fps. On older drivers it uses 4624×3472 at 30 fps.
 
-For full-resolution main and ultrawide capture, the bridge uses two threads to copy each frame directly into a mapped V4L2 buffer. This requires the Marble loopback patch that protects buffers until the reader returns them. Older modules automatically use `write()`, which can lower the frame rate. Full mode uses more memory and power than 1080p.
+The bridge uses GStreamer GL (`gstreamer1.0-gl`) for rotation, scaling and YUYV conversion. It preserves the source aspect ratio with letterboxing as needed. During GPU readback, the frame delivery thread uses the performance cores available to it, then restores its CPU affinity. If the pipeline fails, the bridge retries with software processing at a potentially lower frame rate. Opening a new stream retries the GPU.
 
-Full mode switches each camera to the highest resolution currently exposed by its sensor driver and the software ISP (one active format per node). To switch modes, close camera clients, set `Environment=MARBLE_CAMERA_MODE=full` (or `1080p`) via `sudo systemctl edit marble-camera.service`, then restart the stack in order:
+The Marble loopback module reserves buffers large enough for the largest format on each camera. The bridge copies 4K and large full-resolution frames into these buffers using two threads. Older loopback modules without size negotiation offer only 1080p and use `write()`.
 
-```bash
-systemctl --user stop wireplumber
-sudo systemctl restart marble-camera.service
-systemctl --user start wireplumber
-```
-
-* A legacy `MARBLE_MAIN_CAMERA_MODE=full` setting still applies to the main camera when `MARBLE_CAMERA_MODE` is unset.
-* On Wayland, each idle camera follows the built-in display orientation, including in full mode. WirePlumber republishes the camera when its frame size changes. Apps that track camera additions and removals, including GNOME Snapshot, can switch lenses after a turn without restarting. The camera list may change order.
+* On Wayland, each idle camera follows the built-in display orientation. WirePlumber republishes the camera when a turn swaps the width and height of the available formats. Apps that track camera additions and removals, including GNOME Snapshot, can switch lenses after a turn without restarting. The camera list may change order.
 * Active captures rotate within their negotiated frame size. To use the new dimensions on the same lens, switch away and back or reopen the camera. Without an active Wayland session, outputs default to portrait. Stop the `marble-camera-rotation.service` user unit to lock portrait orientation. It restarts automatically after a Wayland compositor disconnects.
 * WirePlumber publishes the processed loopbacks and hides raw libcamera nodes from desktop camera pickers. Direct `cam` and `qcam` access remains available after closing apps using the loopbacks.
-* The rear main camera (OV64B40) requires a kernel with the driver enabled (otherwise `/dev/video43` stays output-only). The driver exposes `4624×3472` (2×2 binned) and `1920×1080` (4×4 binned) RAW10 modes.
+* The rear main camera (OV64B40) requires a kernel with the driver enabled (otherwise `/dev/video43` stays output-only). The 1080p preview uses the 4×4 binned 1920×1080 RAW10 mode.
 * The rear main camera uses continuous autofocus by default with the Marble libcamera 0.8 builds for Debian and 0.7 builds for Ubuntu. This also works through V4L2 and PipeWire. Direct libcamera clients can trigger a single scan or pause continuous autofocus. The other three cameras have fixed focus.
 * With `0.8.0-4+marble11` on Debian and `0.7.0-1ubuntu2+marble9` on Ubuntu, the main camera measures contrast at the centre of scaled previews and searches positions 360–720 on the GT9764 `focus_absolute` scale to cover closer subjects. The lens holds its position when the camera opens in darkness. Continuous autofocus resumes when the scene brightens. These positions are actuator settings. Manual focus in metres requires separate calibration.
 * For an upright front camera, use the unflipped GRBG S5K3P9 driver (`linux-xiaomi-marble` `7.3.9+marble4` or later).
