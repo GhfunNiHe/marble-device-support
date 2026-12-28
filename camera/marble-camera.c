@@ -630,12 +630,10 @@ static bool start_camera(struct camera *cam)
 	g_autoptr(GstElement) source = NULL, sink = NULL;
 	const char *rate = "";
 
-	/* Some sensors still deliver 60 frames/s with 30/1 source caps.
-	 * Start pacing at the first frame to avoid catching up after sensor startup. */
+	/* Request the interval at the sensor. Fixed-rate modes use their
+	 * native timing, which can be slightly slower than exactly 30 fps. */
 	if (cam->mode->output.max_fps == 60)
-		rate = cam->stream_fps == 60 ? ",framerate=60/1" :
-			" ! videorate drop-only=true max-rate=30 skip-to-first=true"
-			" ! video/x-raw,framerate=30/1";
+		rate = cam->stream_fps == 60 ? ",framerate=60/1" : ",framerate=30/1";
 
 	/* Keep one frame in flight while the previous GL buffer is copied.
 	 * Pace high-rate and large frames by source timestamp to avoid bursts. */

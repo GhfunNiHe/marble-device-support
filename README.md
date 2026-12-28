@@ -64,7 +64,9 @@ systemctl --user enable --now marble-camera-rotation.service
 
 Each lens offers its available sizes on one V4L2 device and one PipeWire source. Choose the resolution and frame rate in your camera app if it provides those settings. Other apps choose automatically. The first format is 1080p YUYV (`1080×1920` in portrait, `1920×1080` in landscape). To check the main camera's available formats, run `v4l2-ctl -d /dev/video43 --list-formats-ext`.
 
-The table shows portrait sizes with `marble-device-support 1.0.0-59` and the Marble 7.4 sensor, device tree and loopback updates. In landscape, swap the width and height. Where two rates are listed, the default is 60 fps. An application can request 30 fps without changing the default for the next session.
+The table shows portrait sizes with `marble-device-support 1.0.0-60` and the Marble 7.4 sensor, device tree and loopback updates. In landscape, swap the width and height. Where two rates are listed, the default is 60 fps. An application can request 30 fps without changing the default for the next session.
+
+For 30 fps on a 60 fps sensor mode, use the matching Marble libcamera packages (Debian 0.8.0-4+marble12 or Ubuntu 0.7.0-1ubuntu2+marble10 or later). The bridge requests the frame interval when opening the camera so the sensor reads half as many frames. Older libcamera builds may ignore the request and continue reading at 60 fps.
 
 | Camera | Sensor | V4L2 device | 1080p | 4K (2160×3840) | Full resolution at 30 fps |
 | --- | --- | --- | --- | --- | --- |

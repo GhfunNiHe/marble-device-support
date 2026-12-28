@@ -1,3 +1,11 @@
+marble-device-support (1.0.0-60) UNRELEASED; urgency=medium
+
+  * Request 30 or 60 fps directly from libcamera on dual-rate modes.
+    With matching Marble libcamera packages, the sensor and software
+    ISP now process only the frames requested by the application.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Mon, 28 Dec 2026 16:40:00 +0800
+
 marble-device-support (1.0.0-59) UNRELEASED; urgency=medium
 
   * Let V4L2 and PipeWire clients choose the resolution on each camera
