@@ -64,16 +64,18 @@ systemctl --user enable --now marble-camera-rotation.service
 
 The V4L2 and PipeWire bridges default to 1080p YUYV for all four cameras (`1080×1920` in portrait, `1920×1080` in landscape), preserving source aspect ratio with letterboxing as needed.
 
-With `linux-xiaomi-marble` `7.3.9+marble6` or later, the rear main and ultrawide 1080p nodes advertise 60 fps by default alongside 30 fps (so clients capped at 30 fps, such as GNOME Snapshot, can negotiate it without affecting subsequent 60 fps clients). Front, macro, and any sensors without a native 1080p mode advertise 30 fps. The 1080p rates below were measured through PipeWire with `marble-device-support 1.0.0-57`. Full-mode rates come from earlier builds.
+With `linux-xiaomi-marble` `7.3.9+marble6` or later, the rear main and ultrawide 1080p nodes advertise 60 fps by default alongside 30 fps (so clients capped at 30 fps, such as GNOME Snapshot, can negotiate it without affecting subsequent 60 fps clients). Front, macro, and any sensors without a native 1080p mode advertise 30 fps. The table shows approximate PipeWire rates with `marble-device-support 1.0.0-58` and the Marble loopback module with capture buffer protection.
 
 | Camera | Sensor | V4L2 device | 1080p mode | Full mode |
 | --- | --- | --- | --- | --- |
-| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | ~60 fps | `2464×3272` (~21 fps) |
+| Marble Rear Ultrawide | Sony IMX355 | `/dev/video40` | ~60 fps | `2464×3272` (~30 fps) |
 | Marble Front | Samsung S5K3P9 | `/dev/video41` | ~30 fps | `1728×2296` (~30 fps) |
 | Marble Rear Macro | GalaxyCore GC02M1 | `/dev/video42` | ~30 fps | `1200×1592` (~30 fps) |
-| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | ~60 fps | `3472×4616` (~9 fps) |
+| Marble Rear Main | OmniVision OV64B40 | `/dev/video43` | ~60 fps | `3472×4616` (~30 fps) |
 
 The bridge uses GStreamer GL (`gstreamer1.0-gl`) for rotation, scaling and YUYV conversion. During GPU readback, the frame delivery thread uses the performance cores available to it, then restores its CPU affinity. If the pipeline fails, the bridge retries with software processing at a potentially lower frame rate. Opening a new stream retries the GPU.
+
+For full-resolution main and ultrawide capture, the bridge uses two threads to copy each frame directly into a mapped V4L2 buffer. This requires the Marble loopback patch that protects buffers until the reader returns them. Older modules automatically use `write()`, which can lower the frame rate. Full mode uses more memory and power than 1080p.
 
 Full mode switches each camera to the highest resolution currently exposed by its sensor driver and the software ISP (one active format per node). To switch modes, close camera clients, set `Environment=MARBLE_CAMERA_MODE=full` (or `1080p`) via `sudo systemctl edit marble-camera.service`, then restart the stack in order:
 

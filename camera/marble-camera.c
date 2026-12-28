@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -32,7 +33,13 @@
 
 #include "marble-camera.h"
 
-/* v4l2loopback 0.15.4 queues the current capture state in u.data[0..3]. */
+/* Marble extends the 0.15.4 reader count with a capability word.
+ * Older loopbacks zero the rest of the event payload. */
+struct client_usage {
+	uint32_t count;
+	uint32_t capabilities;
+};
+#define CLIENT_USAGE_CAP_SAFE_OUTPUT (1U << 0)
 #define CLIENT_USAGE (V4L2_EVENT_PRIVATE_START + 0x08e00000 + 1)
 /* Opt into the Marble loopback's two discrete preview intervals. */
 #define CLIENT_USAGE_F_60_30 (1U << 31)
@@ -58,6 +65,19 @@ static const struct camera_model {
 	  GST_VIDEO_ORIENTATION_90R, 4616, 3472, true, false },
 };
 
+struct output_buffer {
+	uint8_t *data;
+	size_t length;
+};
+
+struct frame_copy {
+	uint8_t *to;
+	const uint8_t *from;
+	size_t size;
+	GAsyncQueue *jobs, *done;
+	GThread *thread;
+};
+
 struct camera {
 	const struct camera_model *model;
 	int fd;
@@ -76,7 +96,10 @@ struct camera {
 	unsigned int output_height;
 	unsigned int max_fps;
 	unsigned int stream_fps;
+	struct client_usage usage;
 	uint8_t *packed;
+	struct output_buffer buffers[4];
+	struct frame_copy copy;
 };
 
 static int xioctl(int fd, unsigned long request, void *arg)
@@ -107,6 +130,113 @@ static bool publish(int fd, const uint8_t *frame, size_t frame_size)
 	return false;
 }
 
+static void close_output(struct camera *cam)
+{
+	for (size_t i = 0; i < G_N_ELEMENTS(cam->buffers); i++) {
+		struct output_buffer *b = &cam->buffers[i];
+		if (b->data)
+			munmap(b->data, b->length);
+		*b = (struct output_buffer){0};
+	}
+	if (cam->fd >= 0)
+		close(cam->fd);
+	cam->fd = -1;
+}
+
+/* With SAFE_OUTPUT, STREAMON followed by DQBUF reserves a slot even
+ * for the first frame after a producer reconnect. */
+static bool map_output(struct camera *cam, size_t size)
+{
+	struct v4l2_requestbuffers req = {
+		.type = V4L2_BUF_TYPE_VIDEO_OUTPUT, .memory = V4L2_MEMORY_MMAP,
+		.count = G_N_ELEMENTS(cam->buffers),
+	};
+
+	if (xioctl(cam->fd, VIDIOC_REQBUFS, &req) < 0 ||
+	    !(req.capabilities & V4L2_BUF_CAP_SUPPORTS_MMAP) ||
+	    req.count != G_N_ELEMENTS(cam->buffers))
+		return false;
+	for (unsigned int i = 0; i < req.count; i++) {
+		struct v4l2_buffer b = { .type = req.type, .index = i, .memory = req.memory };
+		if (xioctl(cam->fd, VIDIOC_QUERYBUF, &b) < 0 || b.length < size)
+			return false;
+		void *ptr = mmap(NULL, b.length, PROT_READ | PROT_WRITE, MAP_SHARED, cam->fd, b.m.offset);
+		if (ptr == MAP_FAILED)
+			return false;
+		cam->buffers[i] = (struct output_buffer){ ptr, b.length };
+	}
+	return xioctl(cam->fd, VIDIOC_STREAMON, &req.type) == 0;
+}
+
+static gpointer copy_worker(gpointer data)
+{
+	struct frame_copy *copy = data;
+
+	while (g_async_queue_pop(copy->jobs) == copy) {
+		memcpy(copy->to, copy->from, copy->size);
+		g_async_queue_push(copy->done, copy);
+	}
+	return NULL;
+}
+
+/* Split large GPU reads across two cores. Join before QBUF or unmapping
+ * the source. The helper inherits the callback's readback affinity. */
+static void copy_frame(struct frame_copy *copy, uint8_t *to, const uint8_t *from, size_t size)
+{
+	if (!copy->jobs) {
+		copy->jobs = g_async_queue_new();
+		copy->done = g_async_queue_new();
+		copy->thread = g_thread_try_new("camera-copy", copy_worker, copy, NULL);
+	}
+	if (!copy->thread) {
+		memcpy(to, from, size);
+		return;
+	}
+	copy->size = size / 2;
+	copy->to = to;
+	copy->from = from;
+	g_async_queue_push(copy->jobs, copy);
+	memcpy(to + copy->size, from + copy->size, size - copy->size);
+	g_async_queue_pop(copy->done);
+}
+
+static bool publish_mapped(struct camera *cam, const uint8_t *frame, size_t size)
+{
+	struct v4l2_buffer b = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT, .memory = V4L2_MEMORY_MMAP };
+
+	if (xioctl(cam->fd, VIDIOC_DQBUF, &b) < 0) {
+		/* A slow client can hold the entire queue. Drop this frame. */
+		if (errno == EAGAIN)
+			return true;
+		perror("dequeue V4L2 output");
+		return false;
+	}
+	if (b.index >= G_N_ELEMENTS(cam->buffers) || cam->buffers[b.index].length < size) {
+		fprintf(stderr, "Invalid V4L2 output buffer %u\n", b.index);
+		return false;
+	}
+	uint8_t *dest = cam->buffers[b.index].data;
+	if (frame == cam->packed)
+		memcpy(dest, frame, size);
+	else
+		copy_frame(&cam->copy, dest, frame, size);
+	b.bytesused = size;
+	b.timestamp = (struct timeval){0};
+	if (xioctl(cam->fd, VIDIOC_QBUF, &b) < 0) {
+		if (errno == EAGAIN)
+			return true;
+		perror("queue V4L2 output");
+		return false;
+	}
+	return true;
+}
+
+static bool publish_frame(struct camera *cam, const uint8_t *frame, size_t frame_size)
+{
+	return cam->buffers[0].data ? publish_mapped(cam, frame, frame_size) :
+		publish(cam->fd, frame, frame_size);
+}
+
 static bool publish_black(struct camera *cam)
 {
 	size_t frame_size = cam->output_width * cam->output_height * 2;
@@ -116,7 +246,7 @@ static bool publish_black(struct camera *cam)
 		cam->packed[i] = 16;
 		cam->packed[i + 1] = 128;
 	}
-	return publish(cam->fd, cam->packed, frame_size);
+	return publish_frame(cam, cam->packed, frame_size);
 }
 
 static bool has_1080p_mode(const struct camera *cam)
@@ -186,7 +316,34 @@ static struct v4l2_format output_format(unsigned int width, unsigned int height)
 	};
 }
 
-static bool setup_output(struct camera *cam, unsigned int width, unsigned int height)
+static bool read_usage(struct camera *cam)
+{
+	struct v4l2_event ev;
+
+	while (xioctl(cam->fd, VIDIOC_DQEVENT, &ev) == 0) {
+		if (ev.type == CLIENT_USAGE)
+			memcpy(&cam->usage, ev.u.data, sizeof(cam->usage));
+	}
+	/* The V4L2 core returns ENOENT after the last queued event. */
+	if (errno != ENOENT && errno != EAGAIN) {
+		perror("read v4l2loopback capture usage");
+		return false;
+	}
+	cam->stream_fps = cam->max_fps;
+	if (cam->usage.count && cam->max_fps == 60) {
+		struct v4l2_streamparm parm = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
+		if (xioctl(cam->fd, VIDIOC_G_PARM, &parm) < 0) {
+			perror("read negotiated V4L2 frame interval");
+			return false;
+		}
+		struct v4l2_fract tpf = parm.parm.output.timeperframe;
+		if (tpf.numerator == 1 && tpf.denominator == 30)
+			cam->stream_fps = 30;
+	}
+	return true;
+}
+
+static bool open_output(struct camera *cam, unsigned int width, unsigned int height)
 {
 	struct v4l2_format fmt = output_format(width, height);
 	const struct v4l2_pix_format *pix = &fmt.fmt.pix;
@@ -225,8 +382,24 @@ static bool setup_output(struct camera *cam, unsigned int width, unsigned int he
 		return false;
 	}
 	cam->packed = g_realloc(cam->packed, pix->sizeimage);
-	/* Prime exclusive_caps only once. Marble readers wait for the next
-	 * write, so an idle frame at shutdown can reach a new reader. */
+	cam->usage = (struct client_usage){0};
+	return read_usage(cam);
+}
+
+static bool setup_output(struct camera *cam, unsigned int width, unsigned int height)
+{
+	if (!open_output(cam, width, height))
+		return false;
+	/* Above the front camera's full resolution, single-core readback can
+	 * exceed the frame budget. Use a fresh write() fd after a failed REQBUFS. */
+	size_t size = cam->output_width * cam->output_height * 2;
+	if (size > 8 * 1024 * 1024 && (cam->usage.capabilities & CLIENT_USAGE_CAP_SAFE_OUTPUT) &&
+	    !map_output(cam, size)) {
+		close_output(cam);
+		if (!open_output(cam, width, height))
+			return false;
+	}
+	/* Prime exclusive_caps once. Readers wait for the next frame. */
 	return publish_black(cam);
 }
 
@@ -336,7 +509,7 @@ static GstFlowReturn new_sample(GstAppSink *sink, gpointer data)
 				       frame + (gsize)y * stride, row_size);
 			frame = cam->packed;
 		}
-		published = publish(cam->fd, frame, frame_size);
+		published = publish_frame(cam, frame, frame_size);
 		if (restore && sched_setaffinity(0, sizeof(saved), &saved) < 0)
 			perror("restore camera thread affinity");
 	} else {
@@ -385,18 +558,21 @@ static bool start_camera(struct camera *cam)
 			" ! videorate drop-only=true max-rate=30 skip-to-first=true"
 			" ! video/x-raw,framerate=30/1";
 
-	/* Loopback clients keep their negotiated frame size across display turns. */
+	/* Keep one frame in flight while the previous GL buffer is copied.
+	 * Pace these large frames by source timestamp to avoid bursts. */
+	bool parallel = cam->buffers[0].data && !cam->software;
 	g_autofree char *gpu = g_strdup_printf(
 		"glupload ! gltransformation name=rotate ortho=true ! "
 		"video/x-raw(memory:GLMemory),width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
-		"glcolorconvert ! gldownload", cam->output_width, cam->output_height);
+		"glcolorconvert ! gldownload%s", cam->output_width, cam->output_height,
+		parallel ? " ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0" : "");
 	g_autofree char *description = g_strdup_printf(
 		"libcamerasrc name=sensor ! video/x-raw,width=%u,height=%u,pixel-aspect-ratio=1/1%s%s ! %s ! "
 		"video/x-raw,format=YUY2,colorimetry=bt601,width=%u,height=%u,pixel-aspect-ratio=1/1 ! "
-		"appsink name=out emit-signals=true sync=false max-buffers=1 drop=true",
+		"appsink name=out emit-signals=true %s max-buffers=1 drop=true",
 		cam->capture_width, cam->capture_height, cam->software ? "" : ",format=RGBA", rate,
 		cam->software ? "videoflip name=rotate ! videoscale add-borders=true ! videoconvert" : gpu,
-		cam->output_width, cam->output_height);
+		cam->output_width, cam->output_height, parallel ? "sync=true processing-deadline=0" : "sync=false");
 	cam->pipeline = gst_parse_launch(description, &error);
 	if (error || !cam->pipeline) {
 		fprintf(stderr, "Create camera pipeline: %s\n", error ? error->message : "failed");
@@ -413,7 +589,7 @@ static bool start_camera(struct camera *cam)
 	return gst_element_set_state(cam->pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
 }
 
-static bool bus_failed(struct camera *cam)
+static bool bus_failed(struct camera *cam, bool *source_unavailable)
 {
 	g_autoptr(GstMessage) msg = NULL;
 
@@ -425,6 +601,10 @@ static bool bus_failed(struct camera *cam)
 	if (GST_MESSAGE_TYPE(msg) == GST_MESSAGE_ERROR) {
 		g_autoptr(GError) error = NULL;
 		gst_message_parse_error(msg, &error, NULL);
+		/* Another lens may still own CAMSS during a quick switch.
+		 * Changing the rotation element cannot make the sensor available. */
+		*source_unavailable = error->domain == GST_RESOURCE_ERROR &&
+			g_strcmp0(GST_OBJECT_NAME(GST_MESSAGE_SRC(msg)), "sensor") == 0;
 		fprintf(stderr, "%s: %s\n", cam->model->id, error->message);
 	} else {
 		fprintf(stderr, "%s: camera stream ended\n", cam->model->id);
@@ -440,37 +620,14 @@ static void stop_camera(struct camera *cam)
 		gst_clear_object(&cam->pipeline);
 	}
 	gst_clear_object(&cam->bus);
+	if (cam->copy.thread) {
+		g_async_queue_push(cam->copy.jobs, cam);
+		g_thread_join(cam->copy.thread);
+		cam->copy.thread = NULL;
+	}
+	g_clear_pointer(&cam->copy.jobs, g_async_queue_unref);
+	g_clear_pointer(&cam->copy.done, g_async_queue_unref);
 	gst_clear_object(&cam->rotate);
-}
-
-static bool read_usage(struct camera *cam, bool *active)
-{
-	struct v4l2_event ev;
-
-	while (xioctl(cam->fd, VIDIOC_DQEVENT, &ev) == 0) {
-		uint32_t count;
-		if (ev.type == CLIENT_USAGE) {
-			memcpy(&count, ev.u.data, sizeof(count));
-			*active = count != 0;
-		}
-	}
-	/* The V4L2 core returns ENOENT after the last queued event. */
-	if (errno != ENOENT && errno != EAGAIN) {
-		perror("read v4l2loopback capture usage");
-		return false;
-	}
-	cam->stream_fps = cam->max_fps;
-	if (*active && cam->max_fps == 60) {
-		struct v4l2_streamparm parm = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT };
-		if (xioctl(cam->fd, VIDIOC_G_PARM, &parm) < 0) {
-			perror("read negotiated V4L2 frame interval");
-			return false;
-		}
-		struct v4l2_fract tpf = parm.parm.output.timeperframe;
-		if (tpf.numerator == 1 && tpf.denominator == 30)
-			cam->stream_fps = 30;
-	}
-	return true;
 }
 
 struct rotation {
@@ -553,8 +710,7 @@ static bool resize_idle_output(struct camera *cam)
 	    fmt.fmt.pix.width != width || fmt.fmt.pix.height != height)
 		return true;
 
-	/* A loopback write() fd cannot restart file I/O after releasing its buffers. */
-	close(cam->fd);
+	close_output(cam);
 	if (!setup_output(cam, width, height))
 		return false;
 	notify_device(cam->fd);
@@ -564,7 +720,6 @@ static bool resize_idle_output(struct camera *cam)
 static int run(struct camera *cam, int signal_fd)
 {
 	struct rotation rotation = { .fd = -1 };
-	bool active = false;
 	int backoff = 1;
 	gint64 wake = 0;
 	gint64 next_resize = 0;
@@ -572,20 +727,20 @@ static int run(struct camera *cam, int signal_fd)
 	for (;;) {
 		GPollFD bus_fd = { .fd = -1 };
 		gint64 now = g_get_monotonic_time();
-		bool failed = false;
+		bool failed = false, source_unavailable = false;
 
 		if (now >= rotation.next_check)
 			check_session(&rotation, cam);
-		if (!active && output_needs_resize(cam) && now >= next_resize) {
+		if (!cam->usage.count && output_needs_resize(cam) && now >= next_resize) {
 			if (!resize_idle_output(cam))
 				return 1;
 			next_resize = now + 250000;
 		}
-		if (active && now >= wake) {
+		if (cam->usage.count && now >= wake) {
 			if (!cam->pipeline) {
 				failed = !start_camera(cam);
 				if (failed)
-					bus_failed(cam);
+					bus_failed(cam, &source_unavailable);
 			} else if (!atomic_exchange(&cam->received_frame, false)) {
 				fprintf(stderr, "%s: no complete frame in 10 seconds\n", cam->model->id);
 				failed = true;
@@ -595,10 +750,10 @@ static int run(struct camera *cam, int signal_fd)
 			wake = now + 10 * G_USEC_PER_SEC;
 		}
 		if (!failed)
-			failed = bus_failed(cam);
+			failed = bus_failed(cam, &source_unavailable);
 		if (failed) {
 			stop_camera(cam);
-			if (!cam->software) {
+			if (!cam->software && !source_unavailable) {
 				fprintf(stderr, "%s: retrying with software rotation\n", cam->path);
 				cam->software = true;
 			}
@@ -614,7 +769,7 @@ static int run(struct camera *cam, int signal_fd)
 			{ .fd = rotation.fd, .events = POLLIN },
 		};
 		gint64 deadline = rotation.next_check;
-		if (active)
+		if (cam->usage.count)
 			deadline = MIN(deadline, wake);
 		else if (output_needs_resize(cam))
 			deadline = MIN(deadline, next_resize);
@@ -638,10 +793,11 @@ static int run(struct camera *cam, int signal_fd)
 				wake = 0;
 		}
 		if (fds[0].revents & POLLPRI) {
-			bool was_active = active;
+			bool was_active = cam->usage.count != 0;
 			unsigned int previous_fps = cam->stream_fps;
-			if (!read_usage(cam, &active))
+			if (!read_usage(cam))
 				return 1;
+			bool active = cam->usage.count != 0;
 			/* A fast reopen can coalesce stop and start into one usage event. */
 			if (was_active && (!active || previous_fps != cam->stream_fps)) {
 				stop_camera(cam);
@@ -691,8 +847,7 @@ int marble_camera_main(int argc, char **argv)
 		result = run(&cam, signal_fd);
 		stop_camera(&cam);
 	}
-	if (cam.fd >= 0)
-		close(cam.fd);
+	close_output(&cam);
 	g_free(cam.packed);
 	close(signal_fd);
 	return result;
