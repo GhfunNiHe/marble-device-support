@@ -2,7 +2,8 @@ marble-touchboost
 marble-imsctl
 marble-camera
 marble-camera-manager
-marble-camera-rotation
+marble-wayland-transform
+marble-speaker-rotation
 marble-fpc-sensor
 *.o
 *~

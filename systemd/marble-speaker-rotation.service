@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2026 GhfunNiHe
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSES/LicenseRef-MITNC-1.1.txt
+[Unit]
+Description=Rotate Marble stereo playback with the display
+Wants=marble-wayland-transform.service
+After=graphical-session.target marble-wayland-transform.service pipewire.service wireplumber.service
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/marble-speaker-rotation
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

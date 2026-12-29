@@ -13,6 +13,10 @@ override_dh_auto_build:
 override_dh_auto_install:
 	$(MAKE) WITH_IMS=1 PREFIX=/usr DESTDIR=debian/marble-device-support install
 
+# Keep the license readable at the path listed in debian/copyright.
+override_dh_compress:
+	dh_compress -XLicenseRef-MITNC-1.1.txt
+
 # dh_fixperms normalises mode 0600; NetworkManager rejects readable keyfiles.
 override_dh_fixperms:
 	dh_fixperms

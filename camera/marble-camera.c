@@ -22,17 +22,15 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/signalfd.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
-#include <sys/un.h>
-#include <systemd/sd-login.h>
 #include <unistd.h>
 
 #include <gst/app/gstappsink.h>
 #include <gst/video/video.h>
 
 #include "marble-camera.h"
+#include "marble-rotation.h"
 
 /* Marble extends the 0.15.4 reader count with capabilities and the selected mode.
  * Older loopbacks zero the rest of the event payload. */
@@ -428,11 +426,15 @@ static bool open_output(struct camera *cam, unsigned int width, unsigned int hei
 		.type = CLIENT_USAGE, .flags = V4L2_EVENT_SUB_FL_SEND_INITIAL,
 	};
 
-	cam->fd = open(cam->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
-	if (cam->fd < 0) {
+	/* Keep the loopback open across a resize. Otherwise the last reader's
+	 * close can free the new writer's buffers while it is mapping them. */
+	int fd = open(cam->path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
+	if (fd < 0) {
 		perror(cam->path);
 		return false;
 	}
+	close_output(cam);
+	cam->fd = fd;
 	if (xioctl(cam->fd, VIDIOC_S_FMT, &fmt) < 0) {
 		perror("configure V4L2 output");
 		return false;
@@ -502,7 +504,6 @@ static bool setup_output(struct camera *cam, unsigned int width, unsigned int he
 			}
 			/* A failed REQBUFS or mmap needs a fresh descriptor for write(). */
 			fprintf(stderr, "%s: cannot map camera buffers, using one size\n", cam->path);
-			close_output(cam);
 			if (!open_output(cam, width, height))
 				return false;
 		} else if (errno != ENOTTY) {
@@ -545,7 +546,7 @@ static bool select_camera(struct camera *cam)
 	return true;
 }
 
-static void notify_device(int fd)
+static void notify_device(int fd, bool announce_capture)
 {
 	struct stat st;
 	char path[96];
@@ -557,11 +558,18 @@ static void notify_device(int fd)
 	}
 	snprintf(path, sizeof(path), "/sys/dev/char/%u:%u/uevent",
 		 major(st.st_rdev), minor(st.st_rdev));
-	event_fd = open(path, O_WRONLY | O_CLOEXEC);
-	if (event_fd < 0 || write(event_fd, "change", 6) != 6)
+	/* O_TRUNC marks the sysfs attribute as modified for GFileMonitor.
+	 * Closing it then refreshes the camera node without a kernel event. */
+	event_fd = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC);
+	if (event_fd < 0) {
+		perror("open camera notification file");
+		return;
+	}
+	/* Only the initial switch to capture needs udev to grant access.
+	 * Reprobing during another resize can revoke it. */
+	if (announce_capture && write(event_fd, "change", 6) != 6)
 		perror("notify udev of capture capability");
-	if (event_fd >= 0)
-		close(event_fd);
+	close(event_fd);
 }
 
 /* Reading a 1080p GL pixel buffer on Marble's A510 cores takes longer
@@ -749,69 +757,6 @@ static void stop_camera(struct camera *cam)
 	gst_clear_object(&cam->rotate);
 }
 
-struct rotation {
-	int fd;
-	uid_t uid;
-	bool received;
-	gint64 next_check;
-};
-
-static void disconnect_rotation(struct rotation *rotation, struct camera *cam)
-{
-	if (rotation->fd >= 0)
-		close(rotation->fd);
-	rotation->fd = -1;
-	set_transform(cam, 0);
-}
-
-static void check_session(struct rotation *rotation, struct camera *cam)
-{
-	struct sockaddr_un address = { .sun_family = AF_UNIX };
-	struct ucred peer;
-	socklen_t size = sizeof(peer);
-	uid_t uid;
-	int fd;
-
-	/* Check for seat changes even if the previous desktop stays logged in. */
-	rotation->next_check = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
-	if (sd_seat_get_active("seat0", NULL, &uid) < 0) {
-		disconnect_rotation(rotation, cam);
-		return;
-	}
-	/* Reconnect if the helper never sent the initial orientation. */
-	if (rotation->fd >= 0 && rotation->uid == uid && rotation->received)
-		return;
-	disconnect_rotation(rotation, cam);
-	snprintf(address.sun_path, sizeof(address.sun_path),
-		 "/run/user/%u/" ROTATION_SOCKET, uid);
-	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-	if (fd < 0)
-		return;
-	if (connect(fd, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-	    getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) < 0 || peer.uid != uid) {
-		close(fd);
-		return;
-	}
-	rotation->fd = fd;
-	rotation->uid = uid;
-	rotation->received = false;
-}
-
-static void read_rotation(struct rotation *rotation, struct camera *cam)
-{
-	uint8_t turns[32];
-	ssize_t count = read(rotation->fd, turns, sizeof(turns));
-
-	if (count < 0 && (errno == EINTR || errno == EAGAIN))
-		return;
-	if (count <= 0 || turns[count - 1] > 3) {
-		disconnect_rotation(rotation, cam);
-		return;
-	}
-	rotation->received = true;
-	set_transform(cam, turns[count - 1]);
-}
-
 static bool output_needs_resize(const struct camera *cam)
 {
 	return (cam->output_width > cam->output_height) != (cam->transform % 2 != 0);
@@ -829,16 +774,15 @@ static bool resize_idle_output(struct camera *cam)
 	    fmt.fmt.pix.width != width || fmt.fmt.pix.height != height)
 		return true;
 
-	close_output(cam);
 	if (!setup_output(cam, width, height))
 		return false;
-	notify_device(cam->fd);
+	notify_device(cam->fd, false);
 	return true;
 }
 
 static int run(struct camera *cam, int signal_fd)
 {
-	struct rotation rotation = { .fd = -1 };
+	struct marble_rotation rotation = { .fd = -1 };
 	int backoff = 0;
 	gint64 wake = 0;
 	gint64 next_resize = 0;
@@ -849,7 +793,9 @@ static int run(struct camera *cam, int signal_fd)
 		enum camera_failure failure = CAMERA_OK;
 
 		if (now >= rotation.next_check)
-			check_session(&rotation, cam);
+			marble_rotation_check_session(&rotation);
+		if (rotation.transform != cam->transform)
+			set_transform(cam, rotation.transform);
 		if (!cam->usage.count && output_needs_resize(cam) && now >= next_resize) {
 			if (!resize_idle_output(cam))
 				return 1;
@@ -916,7 +862,7 @@ static int run(struct camera *cam, int signal_fd)
 			return 1;
 		}
 		if (fds[3].revents) {
-			read_rotation(&rotation, cam);
+			marble_rotation_read(&rotation);
 			next_resize = 0;
 			if (!cam->pipeline && !backoff)
 				wake = 0;
@@ -975,7 +921,7 @@ int marble_camera_main(int argc, char **argv)
 	cam.path = argv[1];
 	cam.fd = -1;
 	if (select_camera(&cam) && setup_output(&cam, PREVIEW_HEIGHT, PREVIEW_WIDTH)) {
-		notify_device(cam.fd);
+		notify_device(cam.fd, true);
 		result = run(&cam, signal_fd);
 		stop_camera(&cam);
 	}

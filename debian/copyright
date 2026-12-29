@@ -17,9 +17,22 @@ License: GPL-2.0-only
 Comment: Adapted from Halhadus/marble-call-audio, commit
  8016413cda4f8acf340754ce3d09251fa37e12da.
 
+Files: src/marble-rotation.c
+       src/marble-rotation.h
+       src/marble-wayland-transform.c
+       systemd/marble-wayland-transform.service
+       audio/marble-speaker-rotation.c
+       systemd/marble-speaker-rotation.service
+Copyright: 2026 GhfunNiHe
+License: LicenseRef-MITNC-1.1
+ The full MIT + No Capture License is installed in
+ /usr/share/doc/marble-device-support/LicenseRef-MITNC-1.1.txt.
+Comment: This license covers display orientation and speaker rotation.
+ The camera bridge also links the shared orientation client.
+ Source: https://github.com/the-shop/mitnc/blob/v1.1/LICENSE
+
 Files: camera/marble-camera.c
        camera/marble-camera.h
-       camera/marble-camera-rotation.c
        camera/marble-camera-multicall.c
        camera/modprobe/v4l2loopback.conf
        camera/udev/72-marble-camera.rules

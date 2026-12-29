@@ -33,6 +33,14 @@ if [ "$1" = configure ] && [ -n "$2" ] && dpkg --compare-versions "$2" lt '1.0.0
         'marble-camera-rotation@*.service' 2>/dev/null || true
 fi
 
+# The 1.0.0-63 test build already replaced the camera-only user unit.
+if [ "$1" = configure ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt '1.0.0-63~'; then
+    if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+        deb-systemd-invoke --user stop marble-camera-rotation.service || true
+    fi
+    deb-systemd-helper --user purge marble-camera-rotation.service >/dev/null
+fi
+
 #DEBHELPER#
 
 if [ "$1" = configure ] && [ -z "$DPKG_ROOT" ] && [ -d /run/systemd/system ]; then
@@ -44,5 +52,5 @@ if [ "$1" = configure ] && [ -z "$DPKG_ROOT" ] && [ -d /run/systemd/system ]; th
     done
     # Compat 13 enables user units but does not refresh active sessions.
     deb-systemd-invoke --user daemon-reload || true
-    deb-systemd-invoke --user restart marble-camera-rotation.service || true
+    deb-systemd-invoke --user restart marble-wayland-transform.service marble-speaker-rotation.service || true
 fi

@@ -1,3 +1,21 @@
+marble-device-support (1.1) UNRELEASED; urgency=medium
+
+  * Share the built-in Wayland display orientation between the camera
+    bridges and the HiFi speakers. Swap channels on the existing PipeWire
+    sink so PulseAudio clients keep their playback target. Leave wired
+    headphones, Bluetooth devices and voice calls on their original routes.
+  * Start both rotation services after the graphical session is ready so
+    the first connection to Wayland succeeds during login.
+  * Keep camera devices open during rotation and refresh their formats
+    without repeating udev permission checks that can stall WirePlumber
+    and silence audio playback.
+  * Distribute display and speaker rotation under MITNC-1.1. The camera
+    sources retain their MIT license.
+  * Build a native source package so the source and binary versions both
+    match the device support release.
+
+ -- GhfunNiHe <131235947+GhfunNiHe@users.noreply.github.com>  Tue, 29 Dec 2026 09:48:00 +0800
+
 marble-device-support (1.0.0-62) UNRELEASED; urgency=medium
 
   * Offer 3840x2160 at 45 fps and 3008x1692 at 30 or 60 fps on the

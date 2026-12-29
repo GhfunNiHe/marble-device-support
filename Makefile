@@ -16,8 +16,9 @@ MINK_LIBS = $(shell $(PKG_CONFIG) --libs minkadaptor)
 FPC_SRC = fingerprint/fpcmar-sensor.c fingerprint/marble_touch.c fingerprint/marble_firmware.c
 IMS_PACKAGES = qmi-glib qrtr-glib gio-2.0 glib-2.0
 
-BIN = marble-touchboost marble-camera
-CAMERA_PACKAGES = gstreamer-app-1.0 gstreamer-video-1.0 libsystemd wayland-client
+BIN = marble-touchboost marble-camera marble-wayland-transform marble-speaker-rotation
+ROTATION_SRC = src/marble-rotation.c src/marble-rotation.h
+ROTATION_PACKAGES = glib-2.0 libsystemd
 ifeq ($(WITH_IMS),1)
 BIN += marble-imsctl
 endif
@@ -44,9 +45,16 @@ endif
 marble-touchboost: src/marble-touchboost.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
-marble-camera: camera/marble-camera.c camera/marble-camera-rotation.c camera/marble-camera-multicall.c camera/marble-camera.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) $$($(PKG_CONFIG) --cflags $(CAMERA_PACKAGES)) \
-		$(LDFLAGS) -o $@ $(filter %.c,$^) $$($(PKG_CONFIG) --libs $(CAMERA_PACKAGES))
+marble-camera: PACKAGES = gstreamer-app-1.0 gstreamer-video-1.0 $(ROTATION_PACKAGES)
+marble-camera: camera/marble-camera.c camera/marble-camera-multicall.c camera/marble-camera.h $(ROTATION_SRC)
+marble-wayland-transform: PACKAGES = wayland-client libsystemd
+marble-wayland-transform: src/marble-wayland-transform.c src/marble-rotation.h
+marble-speaker-rotation: PACKAGES = libpipewire-0.3 $(ROTATION_PACKAGES)
+marble-speaker-rotation: audio/marble-speaker-rotation.c $(ROTATION_SRC)
+
+marble-camera marble-wayland-transform marble-speaker-rotation:
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Isrc $$($(PKG_CONFIG) --cflags $(PACKAGES)) \
+		$(LDFLAGS) -o $@ $(filter %.c,$^) $$($(PKG_CONFIG) --libs $(PACKAGES))
 
 marble-imsctl: src/marble-imsctl.c
 	$(PKG_CONFIG) --atleast-version=1.39.1 qmi-glib
@@ -55,18 +63,19 @@ marble-imsctl: src/marble-imsctl.c
 		$(LDFLAGS) -o $@ $< $$($(PKG_CONFIG) --libs $(IMS_PACKAGES))
 
 clean:
-	rm -f marble-touchboost marble-imsctl marble-camera marble-camera-manager marble-camera-rotation marble-fpc-sensor
+	rm -f marble-touchboost marble-imsctl marble-camera marble-camera-manager marble-wayland-transform marble-speaker-rotation marble-fpc-sensor
 
 install: all
 	# Binary and helper scripts
 	install -d $(DESTDIR)$(PREFIX)/libexec
 	install -m 755 $(BIN) $(DESTDIR)$(PREFIX)/libexec/
 	ln -sfn marble-camera $(DESTDIR)$(PREFIX)/libexec/marble-camera-manager
-	ln -sfn marble-camera $(DESTDIR)$(PREFIX)/libexec/marble-camera-rotation
 	install -m 755 scripts/marble-hardware-tuning.sh $(DESTDIR)$(PREFIX)/libexec/marble-hardware-tuning.sh
 	install -m 755 scripts/marble-panel-on.sh $(DESTDIR)$(PREFIX)/libexec/marble-panel-on
 	install -m 755 scripts/marble-compositor-boost.sh $(DESTDIR)$(PREFIX)/libexec/marble-compositor-boost
 	install -m 755 scripts/marble-helper $(DESTDIR)$(PREFIX)/libexec/marble-helper
+
+	install -D -m 644 LICENSES/LicenseRef-MITNC-1.1.txt $(DESTDIR)$(PREFIX)/share/doc/marble-device-support/LicenseRef-MITNC-1.1.txt
 
 	# Camera module options and desktop integration
 	install -D -m 644 camera/modprobe/v4l2loopback.conf $(DESTDIR)$(PREFIX)/lib/modprobe.d/marble-camera.conf
@@ -113,7 +122,7 @@ ifeq ($(WITH_IMS),1)
 endif
 
 	install -d $(DESTDIR)$(PREFIX)/lib/systemd/user
-	install -m 644 camera/systemd/marble-camera-rotation.service $(DESTDIR)$(PREFIX)/lib/systemd/user/
+	install -m 644 systemd/marble-wayland-transform.service systemd/marble-speaker-rotation.service $(DESTDIR)$(PREFIX)/lib/systemd/user/
 
 	# systemd drop-ins
 	install -D -m 644 systemd/sleep.conf.d/30-marble.conf $(DESTDIR)$(PREFIX)/lib/systemd/sleep.conf.d/30-marble.conf

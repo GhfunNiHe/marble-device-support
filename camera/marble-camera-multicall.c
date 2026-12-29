@@ -121,8 +121,6 @@ int main(int argc, char **argv)
 {
 	const char *name = strrchr(argv[0], '/');
 	name = name ? name + 1 : argv[0];
-	if (!strcmp(name, "marble-camera-rotation"))
-		return marble_camera_rotation_main();
 	if (!strcmp(name, "marble-camera-manager"))
 		return run_manager();
 	return marble_camera_main(argc, argv);

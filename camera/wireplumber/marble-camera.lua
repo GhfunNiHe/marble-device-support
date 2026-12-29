@@ -99,7 +99,7 @@ SimpleEventHook {
   end
 }:register ()
 
--- notify_device() writes and closes uevent after priming the new format.
+-- notify_device() closes uevent for writing when the new format is ready.
 files:connect ("changed", function (_, file, other, kind)
   local camera = cameras[file]
   if not camera then return end

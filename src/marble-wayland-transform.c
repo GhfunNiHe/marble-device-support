@@ -1,6 +1,8 @@
+// SPDX-FileCopyrightText: 2026 GhfunNiHe
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSES/LicenseRef-MITNC-1.1.txt
 #define _GNU_SOURCE
-// SPDX-License-Identifier: MIT
-/* Report the built-in display's transform to active camera bridges. */
+/* Report the built-in display's transform to local subscribers. */
 #include <errno.h>
 #include <poll.h>
 #include <stdbool.h>
@@ -10,10 +12,11 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <systemd/sd-daemon.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
-#include "marble-camera.h"
+#include "marble-rotation.h"
 
 #define UNUSED __attribute__((unused))
 
@@ -55,7 +58,7 @@ static int open_socket(void)
 
 	/* The user unit owns the socket directory and removes it on stop. */
 	if (!runtime || snprintf(address.sun_path, sizeof(address.sun_path),
-				 "%s/" ROTATION_SOCKET, runtime) >= (int)sizeof(address.sun_path)) {
+				 "%s/" MARBLE_ROTATION_SOCKET, runtime) >= (int)sizeof(address.sun_path)) {
 		errno = ENAMETOOLONG;
 		return -1;
 	}
@@ -91,7 +94,7 @@ static void geometry(void *data, struct wl_output *proxy UNUSED,
 {
 	struct output *output = data;
 
-	/* Reflections of the display do not mirror the captured image. */
+	/* Publish only rotation, ignoring display reflections. */
 	if (transform >= WL_OUTPUT_TRANSFORM_NORMAL && transform <= WL_OUTPUT_TRANSFORM_FLIPPED_270)
 		output->transform = transform & 3;
 }
@@ -188,6 +191,7 @@ static int watch(struct wl_display *display)
 	if (wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0)
 		return 1;
 	alarm(0);
+	sd_notify(0, "READY=1");
 	for (;;) {
 		uint8_t transform = screen_transform();
 		if (transform != previous) {
@@ -225,7 +229,7 @@ static int watch(struct wl_display *display)
 	}
 }
 
-int marble_camera_rotation_main(void)
+int main(void)
 {
 	struct wl_display *display;
 	struct wl_registry *registry;
@@ -243,7 +247,7 @@ int marble_camera_rotation_main(void)
 		return 1;
 	}
 	if (open_socket() < 0) {
-		perror("Create camera rotation socket");
+		perror("Create display rotation socket");
 		wl_display_disconnect(display);
 		return 1;
 	}

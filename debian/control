@@ -13,6 +13,7 @@ Build-Depends:
  libgstreamer-plugins-base1.0-dev,
  libsystemd-dev,
  libwayland-dev,
+ libpipewire-0.3-dev,
 Standards-Version: 4.6.2
 Homepage: https://github.com/GhfunNiHe/marble-device-support
 Vcs-Git: https://github.com/GhfunNiHe/marble-device-support.git
@@ -38,6 +39,8 @@ Depends: ${shlibs:Depends},
  libcamera-ipa,
 Recommends: 81voltd,
  gstreamer1.0-pipewire,
+ libspa-0.2-modules (>= 1.4),
+ wireplumber (>= 0.5),
 Description: Hardware support layer for Xiaomi Poco F5 (marble)
  Distribution-agnostic hardware support layer for the Xiaomi Poco F5 /
  Redmi Note 12 Turbo (marble, Qualcomm Snapdragon 7+ Gen 2 / SM7475):
@@ -45,6 +48,7 @@ Description: Hardware support layer for Xiaomi Poco F5 (marble)
   * ALSA UCM2 audio profiles (AW88263S speakers, WCD9385 microphones)
   * WirePlumber rule enabling automatic HiFi profile selection on the
     marble sound card
+  * automatic stereo channel rotation for the built-in speakers on Wayland
   * on-demand, screen-oriented camera capture for V4L2 and PipeWire applications
   * udev rules (UFS scheduler, GPU devfreq floor, SSC sensor tagging)
   * systemd services: marble-touchboost, marble-compositor-boost,
