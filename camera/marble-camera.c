@@ -792,8 +792,8 @@ static int run(struct camera *cam, int signal_fd)
 		gint64 now = g_get_monotonic_time();
 		enum camera_failure failure = CAMERA_OK;
 
-		if (now >= rotation.next_check)
-			marble_rotation_check_session(&rotation);
+		if (now >= rotation.next_check_us)
+			marble_rotation_check_session(&rotation, now);
 		if (rotation.transform != cam->transform)
 			set_transform(cam, rotation.transform);
 		if (!cam->usage.count && output_needs_resize(cam) && now >= next_resize) {
@@ -843,7 +843,7 @@ static int run(struct camera *cam, int signal_fd)
 			{ .fd = bus_fd.fd, .events = POLLIN },
 			{ .fd = rotation.fd, .events = POLLIN },
 		};
-		gint64 deadline = rotation.next_check;
+		gint64 deadline = rotation.next_check_us;
 		if (cam->usage.count)
 			deadline = MIN(deadline, wake);
 		else if (output_needs_resize(cam))

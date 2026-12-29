@@ -51,17 +51,13 @@ static void broadcast(uint8_t transform)
 	}
 }
 
-static int open_socket(void)
+static int open_socket(const char *runtime)
 {
-	const char *runtime = getenv("XDG_RUNTIME_DIR");
 	struct sockaddr_un address = { .sun_family = AF_UNIX };
 
 	/* The user unit owns the socket directory and removes it on stop. */
-	if (!runtime || snprintf(address.sun_path, sizeof(address.sun_path),
-				 "%s/" MARBLE_ROTATION_SOCKET, runtime) >= (int)sizeof(address.sun_path)) {
-		errno = ENAMETOOLONG;
+	if (!marble_rotation_path(address.sun_path, sizeof(address.sun_path), runtime))
 		return -1;
-	}
 	listener_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 	if (listener_fd < 0 || bind(listener_fd, (struct sockaddr *)&address, sizeof(address)) < 0)
 		return -1;
@@ -231,6 +227,7 @@ static int watch(struct wl_display *display)
 
 int main(void)
 {
+	const char *runtime = getenv("XDG_RUNTIME_DIR");
 	struct wl_display *display;
 	struct wl_registry *registry;
 	struct output *output, *next;
@@ -246,8 +243,11 @@ int main(void)
 		perror("Connect to Wayland display");
 		return 1;
 	}
-	if (open_socket() < 0) {
-		perror("Create display rotation socket");
+	if (open_socket(runtime) < 0) {
+		if (!runtime || !*runtime)
+			fprintf(stderr, "Set XDG_RUNTIME_DIR before starting display rotation\n");
+		else
+			perror("Create display rotation socket");
 		wl_display_disconnect(display);
 		return 1;
 	}

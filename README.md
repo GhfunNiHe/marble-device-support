@@ -32,7 +32,7 @@ Mainline Linux hardware support layer for **Xiaomi Poco F5 / Redmi Note 12 Turbo
 
 ## Build and Install
 
-Build dependencies: GLib, GStreamer app/video, systemd, Wayland client, and PipeWire (`libpipewire-0.3-dev` on Debian) development headers.
+The display and speaker rotation services require the systemd, Wayland client and PipeWire development headers. On Debian, the PipeWire headers are in `libpipewire-0.3-dev`. The camera bridge also requires GLib and GStreamer app/video headers.
 
 ```bash
 make

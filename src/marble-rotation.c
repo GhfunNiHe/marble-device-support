@@ -3,7 +3,6 @@
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSES/LicenseRef-MITNC-1.1.txt
 #define _GNU_SOURCE
 #include <errno.h>
-#include <glib.h>
 #include <stdio.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -29,11 +28,8 @@ bool marble_rotation_connect(struct marble_rotation *rotation, const char *runti
 	int fd;
 
 	marble_rotation_close(rotation);
-	if (!runtime || snprintf(address.sun_path, sizeof(address.sun_path),
-				 "%s/" MARBLE_ROTATION_SOCKET, runtime) >= (int)sizeof(address.sun_path)) {
-		errno = ENAMETOOLONG;
+	if (!marble_rotation_path(address.sun_path, sizeof(address.sun_path), runtime))
 		return false;
-	}
 	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 	if (fd < 0)
 		return false;
@@ -47,13 +43,13 @@ bool marble_rotation_connect(struct marble_rotation *rotation, const char *runti
 	return true;
 }
 
-void marble_rotation_check_session(struct marble_rotation *rotation)
+void marble_rotation_check_session(struct marble_rotation *rotation, int64_t now_us)
 {
 	char runtime[64];
 	uid_t uid;
 
 	/* System clients follow seat changes even if the old desktop stays logged in. */
-	rotation->next_check = g_get_monotonic_time() + 2 * G_USEC_PER_SEC;
+	rotation->next_check_us = now_us + 2000000;
 	if (sd_seat_get_active("seat0", NULL, &uid) < 0) {
 		marble_rotation_close(rotation);
 		return;

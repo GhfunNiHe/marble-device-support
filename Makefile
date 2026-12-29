@@ -18,7 +18,6 @@ IMS_PACKAGES = qmi-glib qrtr-glib gio-2.0 glib-2.0
 
 BIN = marble-touchboost marble-camera marble-wayland-transform marble-speaker-rotation
 ROTATION_SRC = src/marble-rotation.c src/marble-rotation.h
-ROTATION_PACKAGES = glib-2.0 libsystemd
 ifeq ($(WITH_IMS),1)
 BIN += marble-imsctl
 endif
@@ -45,11 +44,11 @@ endif
 marble-touchboost: src/marble-touchboost.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
-marble-camera: PACKAGES = gstreamer-app-1.0 gstreamer-video-1.0 $(ROTATION_PACKAGES)
+marble-camera: PACKAGES = gstreamer-app-1.0 gstreamer-video-1.0 glib-2.0 libsystemd
 marble-camera: camera/marble-camera.c camera/marble-camera-multicall.c camera/marble-camera.h $(ROTATION_SRC)
 marble-wayland-transform: PACKAGES = wayland-client libsystemd
 marble-wayland-transform: src/marble-wayland-transform.c src/marble-rotation.h
-marble-speaker-rotation: PACKAGES = libpipewire-0.3 $(ROTATION_PACKAGES)
+marble-speaker-rotation: PACKAGES = libpipewire-0.3 libsystemd
 marble-speaker-rotation: audio/marble-speaker-rotation.c $(ROTATION_SRC)
 
 marble-camera marble-wayland-transform marble-speaker-rotation:

@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.1
 // Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSES/LicenseRef-MITNC-1.1.txt
 #include <errno.h>
-#include <glib.h>
 #include <pipewire/pipewire.h>
 #include <signal.h>
 #include <spa/param/props.h>
 #include <spa/pod/builder.h>
+#include <spa/utils/string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,10 +68,11 @@ static void node_added(void *data, uint32_t id, uint32_t permissions, const char
 
 	(void)permissions;
 	if (speakers->stopping || speakers->sink || !props || strcmp(type, PW_TYPE_INTERFACE_Node) ||
-	    g_strcmp0(spa_dict_lookup(props, PW_KEY_NODE_NAME), SPEAKER_SINK) ||
-	    g_strcmp0(spa_dict_lookup(props, PW_KEY_MEDIA_CLASS), "Audio/Sink"))
+	    !spa_streq(spa_dict_lookup(props, PW_KEY_NODE_NAME), SPEAKER_SINK) ||
+	    !spa_streq(spa_dict_lookup(props, PW_KEY_MEDIA_CLASS), "Audio/Sink"))
 		return;
-	speakers->sink = pw_registry_bind(speakers->registry, id, type, MIN(version, PW_VERSION_NODE), 0);
+	version = SPA_MIN(version, (uint32_t)PW_VERSION_NODE);
+	speakers->sink = pw_registry_bind(speakers->registry, id, type, version, 0);
 	if (!speakers->sink) {
 		perror("Bind Marble speakers");
 		pw_main_loop_quit(speakers->main);
@@ -97,7 +98,8 @@ static void core_error(void *data, uint32_t id, int seq, int res, const char *me
 {
 	struct speakers *speakers = data;
 	(void)seq;
-	if (id == PW_ID_CORE || res == -EPIPE) {
+	if (id == PW_ID_CORE || res == -EPIPE ||
+	    (speakers->sink && id == pw_proxy_get_id((struct pw_proxy *)speakers->sink))) {
 		fprintf(stderr, "PipeWire connection failed: %s\n", message);
 		pw_main_loop_quit(speakers->main);
 	}
@@ -148,7 +150,7 @@ static void connect_display(void *data, uint64_t expirations)
 	(void)expirations;
 
 	/* A connection is ready only after the first transform arrives. */
-	if (rotation->received)
+	if (speakers->stopping || rotation->received)
 		return;
 	if (speakers->socket) {
 		pw_loop_destroy_source(speakers->loop, speakers->socket);
